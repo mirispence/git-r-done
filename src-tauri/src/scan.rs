@@ -9,8 +9,7 @@ pub fn find_repos(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(folder) = pending.pop() {
-        // `.git` is a folder in a normal repo and a file in a worktree.
-        if folder.join(".git").exists() {
+        if is_repo_root(&folder) {
             found.push(folder);
             continue;
         }
@@ -25,6 +24,12 @@ pub fn find_repos(root: &Path) -> Vec<PathBuf> {
     }
     found.sort();
     found
+}
+
+/// Whether `folder` is the root of a git repository. `.git` is a folder in a
+/// normal repo and a file in a worktree.
+pub fn is_repo_root(folder: &Path) -> bool {
+    folder.join(".git").exists()
 }
 
 /// Every Repo root under any of `roots`.

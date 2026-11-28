@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 use serde::Serialize;
 
 use crate::git::GitError;
-use crate::repo_list::{AddRepoError, AddScanRootError, ListedRepo, Repo, RepoList, Settings, StateError};
+use crate::repo_list::{AddRepoError, AddScanRootError, ListedRepo, Repo, RepoList, Settings, StateError, check_missing};
 use crate::repo_status::{RepoStatus, read_status};
 use crate::scan::{find_repos, find_repos_under};
 
@@ -62,9 +62,17 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
         .map_err(|e| UiError { kind: "internal", message: e.to_string() })
 }
 
+/// The list with each Repo's Missing state. The folders are checked on a
+/// worker thread from a copy, so a slow drive holds neither the window nor
+/// the list lock.
+async fn listed(repos: Vec<Repo>) -> Result<Vec<ListedRepo>, UiError> {
+    blocking(move || check_missing(repos)).await
+}
+
 #[tauri::command]
-pub fn list_repos(list: ListState<'_>) -> Vec<ListedRepo> {
-    lock(&list).listed()
+pub async fn list_repos(list: ListState<'_>) -> Result<Vec<ListedRepo>, UiError> {
+    let repos = lock(&list).repos().to_vec();
+    listed(repos).await
 }
 
 #[tauri::command]
@@ -74,10 +82,13 @@ pub fn add_repo(path: String, list: ListState<'_>) -> Result<Repo, UiError> {
 
 /// Removes a Repo from the list (never its files); returns the new list.
 #[tauri::command]
-pub fn remove_repo(path: String, list: ListState<'_>) -> Result<Vec<ListedRepo>, UiError> {
-    let mut list = lock(&list);
-    list.remove(&path)?;
-    Ok(list.listed())
+pub async fn remove_repo(path: String, list: ListState<'_>) -> Result<Vec<ListedRepo>, UiError> {
+    let repos = {
+        let mut list = lock(&list);
+        list.remove(&path)?;
+        list.repos().to_vec()
+    };
+    listed(repos).await
 }
 
 /// Saves a Scan Root and lists the Repos under it; returns the new list. The
@@ -86,9 +97,12 @@ pub fn remove_repo(path: String, list: ListState<'_>) -> Result<Vec<ListedRepo>,
 pub async fn add_scan_root(path: String, list: ListState<'_>) -> Result<Vec<ListedRepo>, UiError> {
     let root = lock(&list).add_scan_root(Path::new(&path))?;
     let found = blocking(move || find_repos(&root)).await?;
-    let mut list = lock(&list);
-    list.add_found(&found)?;
-    Ok(list.listed())
+    let repos = {
+        let mut list = lock(&list);
+        list.add_found(&found)?;
+        list.repos().to_vec()
+    };
+    listed(repos).await
 }
 
 /// Rescans every Scan Root; returns the new list.
@@ -96,9 +110,12 @@ pub async fn add_scan_root(path: String, list: ListState<'_>) -> Result<Vec<List
 pub async fn rescan(list: ListState<'_>) -> Result<Vec<ListedRepo>, UiError> {
     let roots = lock(&list).scan_roots();
     let found = blocking(move || find_repos_under(&roots)).await?;
-    let mut list = lock(&list);
-    list.add_found(&found)?;
-    Ok(list.listed())
+    let repos = {
+        let mut list = lock(&list);
+        list.add_found(&found)?;
+        list.repos().to_vec()
+    };
+    listed(repos).await
 }
 
 #[tauri::command]

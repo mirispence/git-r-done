@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::scan::is_repo_root;
+
 /// A Repo as the UI sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Repo {
@@ -113,7 +115,7 @@ impl RepoList {
     pub fn add(&mut self, folder: &Path) -> Result<Repo, AddRepoError> {
         let not_a_root = || AddRepoError::NotARepoRoot { path: display(folder) };
         let folder = canonical(folder).map_err(|_| not_a_root())?;
-        if !folder.join(".git").exists() {
+        if !is_repo_root(&folder) {
             return Err(not_a_root());
         }
         let path = display(&folder);
@@ -129,17 +131,11 @@ impl RepoList {
         Ok(repo)
     }
 
-    /// The list with each Repo's Missing state, checked now.
+    /// The list with each Repo's Missing state, checked now. This touches the
+    /// disk; the commands use [`check_missing`] on a copy instead, so a slow
+    /// drive never holds the list lock.
     pub fn listed(&self) -> Vec<ListedRepo> {
-        self.state
-            .repos
-            .iter()
-            .map(|r| ListedRepo {
-                path: r.path.clone(),
-                name: r.name.clone(),
-                missing: !Path::new(&r.path).join(".git").exists(),
-            })
-            .collect()
+        check_missing(self.state.repos.clone())
     }
 
     pub fn settings(&self) -> Settings {
@@ -246,6 +242,14 @@ fn canonical(path: &Path) -> std::io::Result<PathBuf> {
         Some(local) => PathBuf::from(local),
         None => resolved,
     })
+}
+
+/// Marks each Repo whose folder is gone or no longer a repo as a Missing Repo.
+pub fn check_missing(repos: Vec<Repo>) -> Vec<ListedRepo> {
+    repos
+        .into_iter()
+        .map(|r| ListedRepo { missing: !is_repo_root(Path::new(&r.path)), path: r.path, name: r.name })
+        .collect()
 }
 
 fn repo_at(root: &Path) -> Repo {

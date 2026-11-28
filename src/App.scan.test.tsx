@@ -4,7 +4,7 @@ import { vi } from "vitest";
 
 import App from "./App";
 import { listedNames, row } from "./test/repoList";
-import { backend, calls, invoke, open } from "./test/tauri";
+import { backend, calls, focusWindow, invoke, open } from "./test/tauri";
 
 const ROOT = "E:\\code";
 const ALPHA = { path: "E:\\code\\alpha", name: "alpha" };
@@ -53,6 +53,18 @@ describe("Missing Repos", () => {
 
     await vi.waitFor(async () => expect(within(await row("alpha")).getByText("Missing")).toBeInTheDocument());
     expect(calls("repo_status")).toBe(0);
+  });
+
+  it("clears the Missing mark when the folder is back and the window regains focus", async () => {
+    const state = backend({ repos: [{ ...ALPHA, missing: true }] });
+    render(<App />);
+    await vi.waitFor(async () => expect(within(await row("alpha")).getByText("Missing")).toBeInTheDocument());
+
+    state.repos[0].missing = false;
+    focusWindow();
+
+    await vi.waitFor(async () => expect(await row("alpha")).toHaveTextContent("main"));
+    expect(within(await row("alpha")).queryByText("Missing")).not.toBeInTheDocument();
   });
 
   it("removes a Missing Repo from the list", async () => {

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { FolderPlus, FolderSearch, GitBranch, ListX, RefreshCw, ScanSearch, Settings as SettingsIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { statuses, refresh } = useRepoStatuses(repos);
+  const statuses = useRepoStatuses(repos);
 
   /** Runs `work`, showing anything it throws in the alert. */
   async function run(work: () => Promise<void>) {
@@ -38,12 +39,35 @@ export default function App() {
     }
   }
 
+  /** The last list request started; an older one that finishes late is dropped. */
+  const listRequest = useRef(0);
+
+  /** Shows the list a command returns, unless a newer request has started. */
+  async function showList(request: () => Promise<ListedRepo[]>) {
+    const ticket = ++listRequest.current;
+    const list = await request();
+    if (ticket === listRequest.current) setRepos(list);
+  }
+
+  /** Re-reads the list, so Missing marks are rechecked, and with it every Repo Status. */
+  function refresh() {
+    run(() => showList(listRepos));
+  }
+
   useEffect(() => {
     // Show the saved list at once, then add whatever the Scan Roots now hold.
     run(async () => {
-      setRepos(await listRepos());
-      setRepos(await rescan());
+      await showList(listRepos);
+      await showList(rescan);
     });
+    const unlisten = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+      if (focused) refresh();
+    });
+    return () => {
+      unlisten.then((stop) => stop());
+    };
+    // Runs once: everything it calls only uses state setters and refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function onAddRepo() {
@@ -51,7 +75,7 @@ export default function App() {
     if (!folder) return;
     await run(async () => {
       const repo = await addRepo(folder);
-      setRepos(await listRepos());
+      await showList(listRepos);
       select(repo.path);
     });
   }
@@ -60,18 +84,18 @@ export default function App() {
     const folder = await pickFolder("Add Scan Root");
     if (!folder) return;
     await run(async () => {
-      setRepos(await addScanRoot(folder));
+      await showList(() => addScanRoot(folder));
       if (showSettings) setSettings(await getSettings());
     });
   }
 
   function onRescan() {
-    run(async () => setRepos(await rescan()));
+    run(() => showList(rescan));
   }
 
   function onRemove(path: string) {
     run(async () => {
-      setRepos(await removeRepo(path));
+      await showList(() => removeRepo(path));
       setSelected(null);
     });
   }
@@ -85,7 +109,7 @@ export default function App() {
   function onUnexclude(path: string) {
     run(async () => {
       setSettings(await unexcludeRepo(path));
-      setRepos(await rescan());
+      await showList(rescan);
     });
   }
 
