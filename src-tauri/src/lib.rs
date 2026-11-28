@@ -1,0 +1,28 @@
+//! git-r-done back end. Rust owns all system access; the webview reaches the
+//! system only through the commands registered here (ADR 0001).
+
+pub mod commands;
+pub mod repo_list;
+
+use std::sync::Mutex;
+
+use tauri::Manager;
+
+/// `%APPDATA%\git-r-done\state.json` on Windows.
+fn state_file(app: &tauri::App) -> tauri::Result<std::path::PathBuf> {
+    Ok(app.path().data_dir()?.join("git-r-done").join("state.json"))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let list = repo_list::RepoList::load_or_reset(&state_file(app)?)?;
+            app.manage::<commands::AppRepoList>(Mutex::new(list));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![commands::list_repos, commands::add_repo])
+        .run(tauri::generate_context!())
+        .expect("error while running git-r-done");
+}
