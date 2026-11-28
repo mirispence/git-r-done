@@ -1,0 +1,8 @@
+# Environment
+.env
+
+# OS / editor
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
