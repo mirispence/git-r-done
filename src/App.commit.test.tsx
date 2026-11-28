@@ -89,6 +89,15 @@ describe("Changed files", () => {
     expect(callArgs("run_file_action")).toEqual([{ path: ALPHA.path, action: { kind: "stage", paths: ["moved.ts"] } }]);
   });
 
+  it("unstages a copy without touching its source", async () => {
+    const copy = { ...changed("copy.ts", "copied", true), origPath: "source.ts" };
+    const list = await openAlpha([copy, changed("source.ts", "modified", true)]);
+
+    await userEvent.click(await within(list).findByRole("button", { name: "Unstage copy.ts" }));
+
+    expect(callArgs("run_file_action")).toEqual([{ path: ALPHA.path, action: { kind: "unstage", paths: ["copy.ts"] } }]);
+  });
+
   it("shows the stage command in the Command Preview", async () => {
     const list = await openAlpha();
 

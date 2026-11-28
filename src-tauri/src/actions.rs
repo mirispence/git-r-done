@@ -33,10 +33,11 @@ impl Action {
     }
 }
 
-/// How `git <args>` reads on a PowerShell command line, so it can be copied
-/// and run by hand (ADR 0001): an argument holding anything but plain path
-/// characters is single-quoted, which PowerShell takes literally, with its
-/// own single quotes doubled.
+/// How `git <args>` reads on a PowerShell 7.3+ command line, so it can be
+/// copied and run by hand (ADR 0001): an argument holding anything but plain
+/// path characters is single-quoted, which PowerShell takes literally, with
+/// its own single quotes doubled. (Windows PowerShell 5.1 drops double quotes
+/// inside an argument on the way to git, so it is not the target.)
 pub fn command_line<S: AsRef<str>>(args: &[S]) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=+".contains(c);
     let mut line = String::from("git");

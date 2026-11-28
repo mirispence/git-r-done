@@ -2,9 +2,17 @@ import { useEffect, useRef, useState } from "react";
 
 import { errorMessage, fileActionCommands, repoChanges, type ChangedFile, type FileAction } from "@/lib/api";
 
+/** The old path of a renamed file, which goes with it; a copy's source stays its own file. */
+export function renamedFrom(file: ChangedFile): string | null {
+  return file.change === "renamed" ? file.origPath : null;
+}
+
 /** Every path a file Action must name for these files: a rename's old path too. */
 export function pathsOf(files: ChangedFile[]): string[] {
-  return files.flatMap((f) => (f.origPath ? [f.path, f.origPath] : [f.path]));
+  return files.flatMap((f) => {
+    const from = renamedFrom(f);
+    return from ? [f.path, from] : [f.path];
+  });
 }
 
 /**

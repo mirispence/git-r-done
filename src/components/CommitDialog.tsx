@@ -4,7 +4,7 @@ import { ArrowUpFromLine, GitCommitHorizontal } from "lucide-react";
 import { ChangeBadge } from "@/components/ChangesPanel";
 import { Button } from "@/components/ui/button";
 import type { ChangedFile, FileAction } from "@/lib/api";
-import { pathsOf } from "@/lib/useChanges";
+import { pathsOf, renamedFrom } from "@/lib/useChanges";
 
 type Props = {
   repoName: string;
@@ -40,7 +40,8 @@ export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, on
    * the rename names the old path, and git would take the new file with it.
    */
   const clash = ticked.find((f) => {
-    const reused = f.origPath ? files.find((other) => other.path === f.origPath) : undefined;
+    const from = renamedFrom(f);
+    const reused = from ? files.find((other) => other.path === from) : undefined;
     return reused && !isTicked(reused);
   });
   const ready = ticked.length > 0 && message.trim() !== "" && !clash;
