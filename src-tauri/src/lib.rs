@@ -2,7 +2,9 @@
 //! system only through the commands registered here (ADR 0001).
 
 pub mod commands;
+pub mod git;
 pub mod repo_list;
+pub mod repo_status;
 
 use std::sync::Mutex;
 
@@ -22,7 +24,7 @@ pub fn run() {
             app.manage::<commands::AppRepoList>(Mutex::new(list));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![commands::list_repos, commands::add_repo])
+        .invoke_handler(tauri::generate_handler![commands::list_repos, commands::add_repo, commands::repo_status])
         .run(tauri::generate_context!())
         .expect("error while running git-r-done");
 }

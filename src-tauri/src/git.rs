@@ -1,0 +1,37 @@
+//! Runs the git CLI as a child process (ADR 0001): no console window, and no
+//! prompts, so a command that needs an answer fails instead of hanging.
+
+use std::path::Path;
+use std::process::Command;
+
+#[derive(Debug, thiserror::Error)]
+pub enum GitError {
+    #[error("could not run git: {0}")]
+    Spawn(#[from] std::io::Error),
+    /// git ran and failed; the message is its stderr.
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// A `git` command in `dir`, ready to run.
+pub fn command(dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Runs git in `dir` and returns its stdout.
+pub fn run(dir: &Path, args: &[&str]) -> Result<String, GitError> {
+    let out = command(dir, args).output()?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(GitError::Failed(String::from_utf8_lossy(&out.stderr).trim().to_string()))
+    }
+}

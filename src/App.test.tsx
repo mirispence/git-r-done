@@ -1,42 +1,21 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, vi } from "vitest";
+import { vi } from "vitest";
 
 import App from "./App";
-import type { Repo } from "./lib/api";
-
-const invoke = vi.fn();
-const open = vi.fn();
-vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: (...args: unknown[]) => open(...args) }));
-
-/** A fake back end holding a Repo List; `add_repo` rejects paths in `notRepos`. */
-function backend(repos: Repo[], notRepos: string[] = []) {
-  invoke.mockImplementation(async (command: string, args?: { path: string }) => {
-    if (command === "list_repos") return [...repos];
-    if (command === "add_repo") {
-      const path = args!.path;
-      if (notRepos.includes(path)) {
-        throw { kind: "notARepoRoot", message: `${path} is not the root folder of a git repository` };
-      }
-      const repo = { path, name: path.split("\\").pop()! };
-      if (!repos.some((r) => r.path === path)) repos.push(repo);
-      return repo;
-    }
-    throw new Error(`unexpected command ${command}`);
-  });
-}
+import { backend as fakeBackend, invoke, open } from "./test/tauri";
 
 /** The names shown in the Repo List. */
 async function listedNames() {
   const list = await screen.findByRole("list", { name: "Repo List" });
-  return within(list).queryAllByRole("button").map((b) => b.textContent);
+  return within(list)
+    .queryAllByRole("listitem")
+    .map((row) => row.querySelector("[data-slot=repo-name]")?.textContent);
 }
 
-beforeEach(() => {
-  invoke.mockReset();
-  open.mockReset();
-});
+function backend(repos: { path: string; name: string }[], notRepos: string[] = []) {
+  fakeBackend({ repos, notRepos });
+}
 
 describe("Repo List", () => {
   it("shows the saved Repos at startup", async () => {
