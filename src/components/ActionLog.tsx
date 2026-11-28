@@ -1,0 +1,61 @@
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
+
+import type { LogEntry } from "@/lib/useActions";
+import { cn } from "@/lib/utils";
+
+/** The collapsible, session-only log of Action output. Opens itself when an Action fails. */
+export function ActionLog({ entries }: { entries: LogEntry[] }) {
+  const [open, setOpen] = useState(false);
+  const failures = entries.filter((e) => e.state === "failed").length;
+  const seenFailures = useRef(0);
+  const end = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (failures > seenFailures.current) setOpen(true);
+    seenFailures.current = failures;
+  }, [failures]);
+
+  useEffect(() => {
+    if (open) end.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open, entries]);
+
+  return (
+    <section className="border-t border-border">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center gap-1 px-3 py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:bg-accent"
+      >
+        {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+        Log{entries.length > 0 && ` (${entries.length})`}
+      </button>
+      {open && (
+        <div role="log" aria-label="Action log" className="max-h-56 divide-y divide-border/50 overflow-y-auto px-3 pb-2 font-mono text-xs">
+          {entries.length === 0 && <p className="text-muted-foreground">No Actions run yet.</p>}
+          {entries.map((entry) => (
+            <div key={entry.id} className="py-1.5">
+              <p className="flex gap-2">
+                <span className="text-muted-foreground">{entry.repo}</span>
+                <span className="text-foreground">$ {entry.command}</span>
+                <span
+                  className={cn(
+                    "ml-auto",
+                    entry.state === "failed" && "text-destructive",
+                    entry.state === "running" && "text-muted-foreground",
+                  )}
+                >
+                  {entry.state === "running" ? "running…" : entry.state === "ok" ? "done" : "failed"}
+                </span>
+              </p>
+              {entry.explanation && <p className="py-1 font-sans text-destructive">{entry.explanation}</p>}
+              {entry.output && <pre className="whitespace-pre-wrap text-muted-foreground">{entry.output}</pre>}
+            </div>
+          ))}
+          <div ref={end} />
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,11 +1,14 @@
 //! The commands the webview may call. Errors reach the UI as
 //! `{ kind, message }` (typed in `src/lib/api.ts`).
 
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use crate::actions::{self, Action, ActionRun};
 use crate::git::GitError;
 use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, Settings, StateError};
 use crate::repo_status::{RepoStatus, StatusError, read_status};
@@ -13,6 +16,9 @@ use crate::scan::{find_repos, find_repos_under};
 
 pub type AppRepoList = Mutex<RepoList>;
 type ListState<'a> = tauri::State<'a, AppRepoList>;
+
+/// The Repos with an Action running, so each Repo runs one at a time.
+pub type BusyRepos = Mutex<HashSet<String>>;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -136,4 +142,50 @@ pub fn remove_scan_root(path: String, list: ListState<'_>) -> Result<Settings, U
 #[tauri::command]
 pub async fn repo_status(path: String) -> Result<RepoStatus, UiError> {
     Ok(blocking(move || read_status(Path::new(&path))).await??)
+}
+
+/// The Command Preview for every Action.
+#[tauri::command]
+pub fn action_commands() -> BTreeMap<Action, String> {
+    [Action::Fetch, Action::Pull, Action::Push].into_iter().map(|a| (a, a.command_line())).collect()
+}
+
+/// Marks a Repo busy until dropped.
+struct Busy<'a> {
+    repos: &'a BusyRepos,
+    path: String,
+}
+
+impl<'a> Busy<'a> {
+    fn claim(repos: &'a BusyRepos, path: &str) -> Result<Self, UiError> {
+        if !repos.lock().expect("busy lock").insert(path.to_owned()) {
+            return Err(UiError { kind: "busy", message: format!("An Action is already running on {path}") });
+        }
+        Ok(Self { repos, path: path.to_owned() })
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.repos.lock().expect("busy lock").remove(&self.path);
+    }
+}
+
+/// Runs an Action on a Repo on a worker thread; different Repos run in
+/// parallel, one Repo runs one Action at a time. A user-triggered Action
+/// updates the Repo's Last Used; a background one (Fetch all) does not.
+#[tauri::command]
+pub async fn run_action(
+    path: String,
+    action: Action,
+    user_triggered: bool,
+    list: ListState<'_>,
+    busy: tauri::State<'_, BusyRepos>,
+) -> Result<ActionRun, UiError> {
+    let _busy = Busy::claim(&busy, &path)?;
+    if user_triggered {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        lock(&list).touch(&path, now)?;
+    }
+    Ok(blocking(move || actions::run(Path::new(&path), action)).await??)
 }
