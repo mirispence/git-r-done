@@ -1,26 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useEffect, useRef, useState } from "react";
 
 import { errorMessage, repoStatus, type Repo, type RepoStatus } from "@/lib/api";
 
-/** A Repo's last read status, or why it couldn't be read. */
-export type StatusEntry = { status: RepoStatus } | { error: string };
+/** A Repo's last read status, that it is a Missing Repo, or why it couldn't be read. */
+export type StatusEntry = { status: RepoStatus } | { missing: true } | { error: string };
+
+export function isMissing(entry: StatusEntry | undefined): boolean {
+  return !!entry && "missing" in entry;
+}
 
 /**
- * Repo Status per Repo path. Every Repo's status is read in the background
- * whenever the list changes and when the window regains focus; `refresh`
- * re-reads on demand. Each Repo's result lands as soon as it is ready.
+ * Repo Status per Repo path, read in the background whenever `repos` changes
+ * (pass a fresh list to re-read). Each Repo is read on its own and its result
+ * lands as soon as it is ready, so one slow folder never holds up the others.
  */
 export function useRepoStatuses(repos: Repo[]) {
   const [statuses, setStatuses] = useState<Record<string, StatusEntry>>({});
-  const reposRef = useRef(repos);
-  reposRef.current = repos;
 
   /** The latest read per path, so an older read that finishes late is dropped. */
   const latest = useRef<Record<string, number>>({});
 
-  const refresh = useCallback(() => {
-    for (const { path } of reposRef.current) {
+  useEffect(() => {
+    for (const { path } of repos) {
       const read = (latest.current[path] ?? 0) + 1;
       latest.current[path] = read;
       const settle = (entry: StatusEntry) => {
@@ -28,21 +29,14 @@ export function useRepoStatuses(repos: Repo[]) {
       };
       repoStatus(path).then(
         (status) => settle({ status }),
-        (e) => settle({ error: errorMessage(e) }),
+        (e) => settle(isMissingError(e) ? { missing: true } : { error: errorMessage(e) }),
       );
     }
-  }, []);
+  }, [repos]);
 
-  useEffect(refresh, [repos, refresh]);
+  return statuses;
+}
 
-  useEffect(() => {
-    const unlisten = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
-      if (focused) refresh();
-    });
-    return () => {
-      unlisten.then((stop) => stop());
-    };
-  }, [refresh]);
-
-  return { statuses, refresh };
+function isMissingError(e: unknown): boolean {
+  return typeof e === "object" && e !== null && "kind" in e && e.kind === "missing";
 }

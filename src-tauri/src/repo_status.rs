@@ -6,6 +6,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::git::{self, GitError};
+use crate::scan::is_repo_root;
 
 /// A Repo's Repo Status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -33,9 +34,21 @@ pub struct Upstream {
     pub behind: u32,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum StatusError {
+    /// A Missing Repo: its folder is gone or is no longer a git repository.
+    #[error("{path} is gone or is no longer a git repository")]
+    Missing { path: String },
+    #[error(transparent)]
+    Git(#[from] GitError),
+}
+
 /// Reads the Repo Status of the Repo at `root`. `--no-optional-locks` keeps a
 /// background refresh from taking index locks the user's own git might need.
-pub fn read_status(root: &Path) -> Result<RepoStatus, GitError> {
+pub fn read_status(root: &Path) -> Result<RepoStatus, StatusError> {
+    if !is_repo_root(root) {
+        return Err(StatusError::Missing { path: root.display().to_string() });
+    }
     let output = git::run(root, &["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=normal"])?;
     Ok(parse_status(&output))
 }

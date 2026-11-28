@@ -5,6 +5,7 @@ pub mod commands;
 pub mod git;
 pub mod repo_list;
 pub mod repo_status;
+pub mod scan;
 
 use std::sync::Mutex;
 
@@ -24,7 +25,17 @@ pub fn run() {
             app.manage::<commands::AppRepoList>(Mutex::new(list));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![commands::list_repos, commands::add_repo, commands::repo_status])
+        .invoke_handler(tauri::generate_handler![
+            commands::list_repos,
+            commands::add_repo,
+            commands::remove_repo,
+            commands::add_scan_root,
+            commands::rescan,
+            commands::settings,
+            commands::unexclude_repo,
+            commands::remove_scan_root,
+            commands::repo_status,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running git-r-done");
 }

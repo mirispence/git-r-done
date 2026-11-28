@@ -1,32 +1,132 @@
-import { useEffect, useState } from "react";
-import { FolderPlus, GitBranch, RefreshCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { FolderPlus, FolderSearch, GitBranch, ListX, RefreshCw, ScanSearch, Settings as SettingsIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { RepoList } from "@/components/RepoList";
-import { addRepo, errorMessage, listRepos, pickFolder, type Repo } from "@/lib/api";
-import { useRepoStatuses } from "@/lib/useRepoStatuses";
+import { SettingsView } from "@/components/SettingsView";
+import {
+  addRepo,
+  addScanRoot,
+  errorMessage,
+  getSettings,
+  listRepos,
+  pickFolder,
+  removeRepo,
+  removeScanRoot,
+  rescan,
+  unexcludeRepo,
+  type Repo,
+  type Settings,
+} from "@/lib/api";
+import { isMissing, useRepoStatuses } from "@/lib/useRepoStatuses";
+import { cn } from "@/lib/utils";
 
 export default function App() {
   const [repos, setRepos] = useState<Repo[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { statuses, refresh } = useRepoStatuses(repos);
+  const statuses = useRepoStatuses(repos);
 
-  useEffect(() => {
-    listRepos().then(setRepos, (e) => setError(errorMessage(e)));
-  }, []);
-
-  async function onAddRepo() {
+  /** Runs `work`, showing anything it throws in the alert. */
+  async function run(work: () => Promise<void>) {
     setError(null);
-    const folder = await pickFolder("Add Repo");
-    if (!folder) return;
     try {
-      const repo = await addRepo(folder);
-      setRepos(await listRepos());
-      setSelected(repo.path);
+      await work();
     } catch (e) {
       setError(errorMessage(e));
     }
+  }
+
+  /** The last list request started; an older one that finishes late is dropped. */
+  const listRequest = useRef(0);
+
+  /**
+   * Shows the list a command returns, unless a newer request has started.
+   * A newer request may have read the list before this command changed it
+   * (a scan still walking the disk), so a superseded change is followed by
+   * a fresh read.
+   */
+  async function showList(request: () => Promise<Repo[]>) {
+    const ticket = ++listRequest.current;
+    const list = await request();
+    if (ticket === listRequest.current) setRepos(list);
+    else if (request !== listRepos) await showList(listRepos);
+  }
+
+  /** Re-reads the list, and with it every Repo Status and Missing mark. */
+  function refresh() {
+    run(() => showList(listRepos));
+  }
+
+  useEffect(() => {
+    // Show the saved list at once, then add whatever the Scan Roots now hold.
+    run(async () => {
+      await showList(listRepos);
+      await showList(rescan);
+    });
+    const unlisten = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+      if (focused) refresh();
+    });
+    return () => {
+      unlisten.then((stop) => stop());
+    };
+    // Runs once: everything it calls only uses state setters and refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function onAddRepo() {
+    const folder = await pickFolder("Add Repo");
+    if (!folder) return;
+    await run(async () => {
+      const repo = await addRepo(folder);
+      await showList(listRepos);
+      select(repo.path);
+    });
+  }
+
+  async function onAddScanRoot() {
+    const folder = await pickFolder("Add Scan Root");
+    if (!folder) return;
+    await run(async () => {
+      await showList(() => addScanRoot(folder));
+      if (showSettings) setSettings(await getSettings());
+    });
+  }
+
+  function onRescan() {
+    run(() => showList(rescan));
+  }
+
+  function onRemove(path: string) {
+    run(async () => {
+      await showList(() => removeRepo(path));
+      setSelected(null);
+    });
+  }
+
+  function onToggleSettings() {
+    if (showSettings) return setShowSettings(false);
+    setShowSettings(true);
+    run(async () => setSettings(await getSettings()));
+  }
+
+  function onUnexclude(path: string) {
+    run(async () => {
+      setSettings(await unexcludeRepo(path));
+      await showList(rescan);
+    });
+  }
+
+  function onRemoveScanRoot(path: string) {
+    run(async () => setSettings(await removeScanRoot(path)));
+  }
+
+  function select(path: string) {
+    setSelected(path);
+    setShowSettings(false);
   }
 
   const current = repos.find((r) => r.path === selected);
@@ -34,36 +134,87 @@ export default function App() {
   return (
     <div className="flex h-full">
       <aside className="flex w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
-        <div className="flex items-center justify-between px-3 py-2">
+        <div className="flex items-center justify-between py-1 pr-1.5 pl-3">
           <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Repos</span>
           <span className="flex items-center">
-            <Button variant="ghost" size="icon" className="size-8" onClick={refresh} title="Refresh status" aria-label="Refresh status">
+            <IconButton label="Refresh status" onClick={refresh}>
               <RefreshCw />
-            </Button>
-            <Button variant="ghost" size="sm" onClick={onAddRepo}>
-              <FolderPlus />
-              Add Repo…
-            </Button>
+            </IconButton>
+            <IconButton label="Rescan" title="Rescan Scan Roots" onClick={onRescan}>
+              <ScanSearch />
+            </IconButton>
+            <IconButton label="Settings" onClick={onToggleSettings} pressed={showSettings}>
+              <SettingsIcon />
+            </IconButton>
           </span>
+        </div>
+        <div className="flex gap-1 px-1.5 pb-2">
+          <Button variant="ghost" size="sm" onClick={onAddRepo}>
+            <FolderPlus />
+            Add Repo…
+          </Button>
+          <Button variant="ghost" size="sm" onClick={onAddScanRoot}>
+            <FolderSearch />
+            Add Scan Root…
+          </Button>
         </div>
         {error && (
           <p role="alert" className="mx-3 mb-2 rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
             {error}
           </p>
         )}
-        <RepoList repos={repos} statuses={statuses} selected={selected} onSelect={setSelected} />
+        <RepoList repos={repos} statuses={statuses} selected={selected} onSelect={select} />
       </aside>
-      <main className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-muted-foreground">
-        {current ? (
+      <main
+        className={cn(
+          "flex flex-1 flex-col items-center gap-2 overflow-y-auto p-6 text-muted-foreground",
+          // Settings can outgrow the window; centring would push its top out of scroll reach.
+          showSettings ? "justify-start" : "justify-center",
+        )}
+      >
+        {showSettings ? (
+          <SettingsView settings={settings} onRemoveScanRoot={onRemoveScanRoot} onUnexclude={onUnexclude} />
+        ) : current ? (
           <>
             <GitBranch className="size-6" />
             <p className="font-medium text-foreground">{current.name}</p>
             <p className="font-mono text-xs">{current.path}</p>
+            {isMissing(statuses[current.path]) && (
+              <p className="text-sm text-destructive">This folder is gone or is no longer a git repository.</p>
+            )}
+            <Button variant="outline" size="sm" className="mt-2" onClick={() => onRemove(current.path)}>
+              <ListX />
+              Remove from list
+            </Button>
           </>
         ) : (
-          <p>{repos.length ? "Select a Repo." : "Add a Repo to get started."}</p>
+          <p>{repos.length ? "Select a Repo." : "Add a Repo or a Scan Root to get started."}</p>
         )}
       </main>
     </div>
+  );
+}
+
+type IconButtonProps = {
+  label: string;
+  title?: string;
+  pressed?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+};
+
+function IconButton({ label, title, pressed, onClick, children }: IconButtonProps) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="size-8"
+      onClick={onClick}
+      title={title ?? label}
+      aria-label={label}
+      aria-pressed={pressed}
+    >
+      {children}
+    </Button>
   );
 }
