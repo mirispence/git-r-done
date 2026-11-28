@@ -29,8 +29,34 @@ impl Action {
 
     /// The Command Preview: the exact command line this Action runs.
     pub fn command_line(self) -> String {
-        format!("git {}", self.args().join(" "))
+        command_line(self.args())
     }
+}
+
+/// How `git <args>` reads on a command line: an argument holding anything
+/// but plain path characters is double-quoted, with its quotes escaped.
+pub fn command_line<S: AsRef<str>>(args: &[S]) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=@+,%".contains(c);
+    let mut line = String::from("git");
+    for arg in args {
+        let arg = arg.as_ref();
+        line.push(' ');
+        if !arg.is_empty() && arg.chars().all(plain) {
+            line.push_str(arg);
+        } else {
+            line.push('"');
+            line.push_str(&arg.replace('"', "\\\""));
+            line.push('"');
+        }
+    }
+    line
+}
+
+/// Runs `git <args>` in the Repo at `root` as one step of an Action.
+pub(crate) fn run_step(root: &Path, args: &[String]) -> Result<ActionRun, StatusError> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (ok, output) = git::run_combined(root, &args).map_err(git::GitError::from)?;
+    Ok(ActionRun { command: command_line(&args), ok, output, explanation: None })
 }
 
 /// What running an Action produced, for the log.

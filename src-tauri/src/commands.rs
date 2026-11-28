@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::actions::{self, Action, ActionRun};
+use crate::changes::{self, ChangedFile, FileAction};
 use crate::git::GitError;
 use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, Settings, StateError};
 use crate::repo_status::{RepoStatus, StatusError, read_status};
@@ -171,6 +172,22 @@ impl Drop for Busy<'_> {
     }
 }
 
+/// Claims `path` for an Action and, for a user-triggered one, updates its Last
+/// Used. A Missing Repo is refused later, before it can count as used.
+fn start_action<'a>(
+    path: &str,
+    user_triggered: bool,
+    list: &ListState<'_>,
+    busy: &'a BusyRepos,
+) -> Result<Busy<'a>, UiError> {
+    let claim = Busy::claim(busy, path)?;
+    if user_triggered && is_repo_root(Path::new(path)) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        lock(list).touch(path, now)?;
+    }
+    Ok(claim)
+}
+
 /// Runs an Action on a Repo on a worker thread; different Repos run in
 /// parallel, one Repo runs one Action at a time. A user-triggered Action
 /// updates the Repo's Last Used; a background one (Fetch all) does not.
@@ -182,11 +199,37 @@ pub async fn run_action(
     list: ListState<'_>,
     busy: tauri::State<'_, BusyRepos>,
 ) -> Result<ActionRun, UiError> {
-    let _busy = Busy::claim(&busy, &path)?;
-    // A Missing Repo is refused before it can count as used.
-    if user_triggered && is_repo_root(Path::new(&path)) {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-        lock(&list).touch(&path, now)?;
-    }
+    let _busy = start_action(&path, user_triggered, &list, &busy)?;
     Ok(blocking(move || actions::run(Path::new(&path), action)).await??)
+}
+
+/// A Repo's changed files, read on a worker thread.
+#[tauri::command]
+pub async fn repo_changes(path: String) -> Result<Vec<ChangedFile>, UiError> {
+    Ok(blocking(move || changes::list_changes(Path::new(&path))).await??)
+}
+
+fn validate(action: &FileAction) -> Result<(), UiError> {
+    action.validate().map_err(|message| UiError { kind: "invalid", message: message.into() })
+}
+
+/// The Command Preview of a file Action: each step's command line.
+#[tauri::command]
+pub fn file_action_commands(action: FileAction) -> Result<Vec<String>, UiError> {
+    validate(&action)?;
+    Ok(action.command_lines())
+}
+
+/// Runs a file Action (stage, unstage, commit) like `run_action`, always as
+/// user-triggered. Returns a run per step that ran; a failed step stops the rest.
+#[tauri::command]
+pub async fn run_file_action(
+    path: String,
+    action: FileAction,
+    list: ListState<'_>,
+    busy: tauri::State<'_, BusyRepos>,
+) -> Result<Vec<ActionRun>, UiError> {
+    validate(&action)?;
+    let _busy = start_action(&path, true, &list, &busy)?;
+    Ok(blocking(move || changes::run_file_action(Path::new(&path), &action)).await??)
 }

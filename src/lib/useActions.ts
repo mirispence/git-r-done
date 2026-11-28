@@ -1,16 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { actionCommands, errorMessage, runAction, type Action, type Repo } from "@/lib/api";
+import {
+  actionCommands,
+  errorMessage,
+  fileActionCommands,
+  runAction,
+  runFileAction,
+  type Action,
+  type ActionRun,
+  type FileAction,
+  type Repo,
+} from "@/lib/api";
 
-/** One Action in the session log. The log lives in memory only. */
+/** One git command in the session log. The log lives in memory only. */
 export type LogEntry = {
   id: number;
   repo: string;
   command: string;
-  state: "running" | "ok" | "failed";
+  /** "skipped": an earlier step of the same Action failed, so this one never ran. */
+  state: "running" | "ok" | "failed" | "skipped";
   output: string;
   explanation: string | null;
 };
+
+/** What a Repo is running: which Action, and its commands once known. */
+export type Running = { kind: Action | FileAction["kind"]; commands: string[] };
 
 /** How many Repos "Fetch all" fetches at once. */
 const FETCH_ALL_LIMIT = 4;
@@ -23,7 +37,7 @@ const FETCH_ALL_LIMIT = 4;
 export function useActions(onDone: (path: string) => void) {
   /** Each Action's Command Preview, from the back end; null until loaded. */
   const [commands, setCommands] = useState<Record<Action, string> | null>(null);
-  const [busy, setBusy] = useState<Record<string, Action>>({});
+  const [busy, setBusy] = useState<Record<string, Running>>({});
   const [log, setLog] = useState<LogEntry[]>([]);
   const [fetchingAll, setFetchingAll] = useState(false);
   /** Mirrors `fetchingAll` synchronously, so batches never overlap. */
@@ -40,35 +54,95 @@ export function useActions(onDone: (path: string) => void) {
   /** The exact command an Action runs. Actions stay disabled until these load, so it is never a guess. */
   const commandFor = useCallback((action: Action) => commands?.[action] ?? "", [commands]);
 
-  const run = useCallback(
-    async (repo: Repo, action: Action, userTriggered: boolean) => {
-      if (!commands || running.current.has(repo.path)) return;
+  /**
+   * Runs one Action on `repo`: `steps` gives its exact command lines, `exec`
+   * runs it and resolves with a run per step that ran. Logs each step.
+   * Resolves true when every step succeeded; false if any failed, or if the
+   * Repo was busy and nothing ran.
+   */
+  const execute = useCallback(
+    async (
+      repo: Repo,
+      kind: Running["kind"],
+      steps: () => Promise<string[]>,
+      exec: () => Promise<ActionRun[]>,
+    ): Promise<boolean> => {
+      if (!commands || running.current.has(repo.path)) return false;
       running.current.add(repo.path);
-      setBusy((b) => ({ ...b, [repo.path]: action }));
-      const id = nextId.current++;
-      const update = (change: Partial<LogEntry>) =>
+      setBusy((b) => ({ ...b, [repo.path]: { kind, commands: [] } }));
+      const update = (id: number, change: Partial<LogEntry>) =>
         setLog((entries) => entries.map((e) => (e.id === id ? { ...e, ...change } : e)));
-      setLog((entries) => [
-        ...entries,
-        { id, repo: repo.name, command: commands[action], state: "running", output: "", explanation: null },
-      ]);
+      let ids: number[] = [];
       try {
-        const result = await runAction(repo.path, action, userTriggered);
-        update({
-          command: result.command,
-          state: result.ok ? "ok" : "failed",
-          output: result.output,
-          explanation: result.explanation,
+        const lines = await steps();
+        setBusy((b) => ({ ...b, [repo.path]: { kind, commands: lines } }));
+        ids = lines.map(() => nextId.current++);
+        setLog((entries) => [
+          ...entries,
+          ...lines.map((command, i) => ({
+            id: ids[i],
+            repo: repo.name,
+            command,
+            state: "running" as const,
+            output: "",
+            explanation: null,
+          })),
+        ]);
+        const runs = await exec();
+        ids.forEach((id, i) => {
+          const run = runs[i];
+          update(
+            id,
+            run
+              ? { command: run.command, state: run.ok ? "ok" : "failed", output: run.output, explanation: run.explanation }
+              : { state: "skipped" },
+          );
         });
+        return runs.length === ids.length && runs.every((r) => r.ok);
       } catch (e) {
-        update({ state: "failed", output: errorMessage(e) });
+        const [first, ...rest] = ids;
+        if (first === undefined) {
+          const id = nextId.current++;
+          setLog((entries) => [
+            ...entries,
+            { id, repo: repo.name, command: kind, state: "failed", output: errorMessage(e), explanation: null },
+          ]);
+        } else {
+          update(first, { state: "failed", output: errorMessage(e) });
+          for (const id of rest) update(id, { state: "skipped" });
+        }
+        return false;
       } finally {
         running.current.delete(repo.path);
-        setBusy(({ [repo.path]: _, ...rest }) => rest);
+        setBusy(({ [repo.path]: _, ...others }) => others);
         onDone(repo.path);
       }
     },
     [commands, onDone],
+  );
+
+  /** Runs Fetch, Pull or Push. */
+  const run = useCallback(
+    (repo: Repo, action: Action, userTriggered: boolean) =>
+      execute(
+        repo,
+        action,
+        async () => [commands?.[action] ?? ""],
+        async () => [await runAction(repo.path, action, userTriggered)],
+      ),
+    [commands, execute],
+  );
+
+  /** Stages, unstages or commits some of a Repo's changed files. */
+  const runFile = useCallback(
+    (repo: Repo, action: FileAction) =>
+      execute(
+        repo,
+        action.kind,
+        () => fileActionCommands(action),
+        () => runFileAction(repo.path, action),
+      ),
+    [execute],
   );
 
   /**
@@ -94,5 +168,5 @@ export function useActions(onDone: (path: string) => void) {
     [run],
   );
 
-  return { ready: commands !== null, loadError, commandFor, busy, log, run, fetchAll, fetchingAll };
+  return { ready: commands !== null, loadError, commandFor, busy, log, run, runFile, fetchAll, fetchingAll };
 }

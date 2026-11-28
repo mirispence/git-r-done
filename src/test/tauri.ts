@@ -1,7 +1,7 @@
 // Stand-ins for the Tauri APIs (mocked in setup.ts) and a fake back end.
 import { vi } from "vitest";
 
-import type { Repo, RepoStatus } from "@/lib/api";
+import type { ChangedFile, FileAction, Repo, RepoStatus } from "@/lib/api";
 
 export const invoke = vi.fn();
 export const open = vi.fn();
@@ -34,7 +34,25 @@ type Backend = {
   excluded?: string[];
   /** The Repos a scan finds under each folder. Mutable, to simulate new clones. */
   found?: Record<string, Repo[]>;
+  /** Changed files per path; unlisted paths have none. Staging and committing change them. */
+  changes?: Record<string, ChangedFile[]>;
 };
+
+/** The fake's Command Preview for each Action. */
+export const FAKE_COMMANDS = { fetch: "git fetch", pull: "git pull --ff-only", push: "git push" };
+
+/** The fake's Command Preview for a file Action, one line per step. */
+export function fakeFileCommands(action: FileAction): string[] {
+  const paths = action.paths.join(" ");
+  switch (action.kind) {
+    case "stage":
+      return [`git add -A -- ${paths}`];
+    case "unstage":
+      return [`git reset -q -- ${paths}`];
+    case "commit":
+      return [`git add -A -- ${paths}`, `git commit -m "${action.message}" -- ${paths}`];
+  }
+}
 
 const isUnder = (path: string, root: string) => path.startsWith(`${root}\\`);
 
@@ -46,8 +64,9 @@ export function backend({
   scanRoots = [],
   excluded = [],
   found = {},
+  changes = {},
 }: Backend = {}) {
-  const state = { repos, scanRoots, excluded, found };
+  const state = { repos, scanRoots, excluded, found, changes };
   const listed = () => state.repos.map(({ path, name }) => ({ path, name }));
   const settings = () => ({ scanRoots: [...state.scanRoots], excluded: [...state.excluded] });
   const scan = (root: string) => {
@@ -57,7 +76,18 @@ export function backend({
     }
   };
 
-  invoke.mockImplementation(async (command: string, args?: { path: string }) => {
+  const fileAction = (path: string, action: FileAction) => {
+    const files = state.changes[path] ?? [];
+    const named = (f: ChangedFile) => action.paths.includes(f.path);
+    if (action.kind === "commit") state.changes[path] = files.filter((f) => !named(f));
+    else {
+      const staged = action.kind === "stage";
+      state.changes[path] = files.map((f) => (named(f) ? { ...f, staged, unstaged: !staged } : f));
+    }
+    return fakeFileCommands(action).map((command) => ({ command, ok: true, output: "", explanation: null }));
+  };
+
+  invoke.mockImplementation(async (command: string, args?: { path: string; action?: unknown }) => {
     const path = args?.path ?? "";
     switch (command) {
       case "list_repos":
@@ -99,6 +129,18 @@ export function backend({
         if ("error" in status) throw { kind: "git", message: status.error };
         return status;
       }
+      case "action_commands":
+        return FAKE_COMMANDS;
+      case "run_action": {
+        const action = args!.action as keyof typeof FAKE_COMMANDS;
+        return { command: FAKE_COMMANDS[action], ok: true, output: "", explanation: null };
+      }
+      case "repo_changes":
+        return state.changes[path] ?? [];
+      case "file_action_commands":
+        return fakeFileCommands(args!.action as FileAction);
+      case "run_file_action":
+        return fileAction(path, args!.action as FileAction);
     }
     throw new Error(`unexpected command ${command}`);
   });
@@ -115,4 +157,9 @@ export function resetTauri() {
   open.mockReset();
   onFocusChanged.mockClear();
   focusHandler = null;
+}
+
+/** The arguments of every call to `command`, in order. */
+export function callArgs(command: string) {
+  return invoke.mock.calls.filter(([c]) => c === command).map(([, args]) => args);
 }

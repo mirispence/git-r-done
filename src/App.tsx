@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   CloudDownload,
@@ -13,6 +13,8 @@ import {
 
 import { ActionLog } from "@/components/ActionLog";
 import { ActionPanel } from "@/components/ActionPanel";
+import { ChangesPanel } from "@/components/ChangesPanel";
+import { CommitDialog } from "@/components/CommitDialog";
 import { Button } from "@/components/ui/button";
 import { RepoList } from "@/components/RepoList";
 import { SettingsView } from "@/components/SettingsView";
@@ -28,10 +30,12 @@ import {
   rescan,
   unexcludeRepo,
   type Action,
+  type FileAction,
   type Repo,
   type Settings,
 } from "@/lib/api";
 import { useActions } from "@/lib/useActions";
+import { useChanges, useFileActionCommands } from "@/lib/useChanges";
 import { isMissing, useRepoStatuses } from "@/lib/useRepoStatuses";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +50,16 @@ export default function App() {
   /** The Action under the pointer or focus, for the Command Preview. */
   const [hovered, setHovered] = useState<Action | null>(null);
   const [confirmingPush, setConfirmingPush] = useState(false);
+  /** The file Action under the pointer or focus, for the Command Preview. */
+  const [hoveredFile, setHoveredFile] = useState<FileAction | null>(null);
+  /** Whether the Commit dialog is open. */
+  const [committing, setCommitting] = useState(false);
+  /** The Commit dialog's commit as it stands; null while it can't run. */
+  const [draft, setDraft] = useState<FileAction | null>(null);
+  /** Whether Commit & Push is under the pointer or focus. */
+  const [previewPush, setPreviewPush] = useState(false);
+  /** The selected Repo, read after an await to tell whether the user has moved on. */
+  const selectedRef = useRef<string | null>(null);
 
   /** Runs `work`, showing anything it throws in the alert. */
   async function run(work: () => Promise<void>) {
@@ -142,10 +156,29 @@ export default function App() {
   }
 
   function select(path: string) {
+    selectedRef.current = path;
     setSelected(path);
     setShowSettings(false);
     setConfirmingPush(false);
     setHovered(null);
+    setHoveredFile(null);
+    closeCommit();
+  }
+
+  const closeCommit = useCallback(() => {
+    setCommitting(false);
+    setDraft(null);
+    setPreviewPush(false);
+  }, []);
+
+  /** Commits; once the commit is in, closes the dialog and, for Commit & Push, asks before pushing. */
+  async function onCommit(repo: Repo, commit: FileAction, push: boolean) {
+    // The clicked button is disabled now, so it won't report leaving.
+    setPreviewPush(false);
+    const ok = await actions.runFile(repo, commit);
+    if (!ok || selectedRef.current !== repo.path) return;
+    closeCommit();
+    if (push) setConfirmingPush(true);
   }
 
   /** Fetches every Repo that isn't Missing; Last Used is left alone. */
@@ -155,7 +188,23 @@ export default function App() {
 
   const current = repos.find((r) => r.path === selected);
   const running = current && actions.busy[current.path];
-  const previewed = current && !showSettings ? (confirmingPush ? "push" : (hovered ?? running)) : undefined;
+  const currentMissing = !!current && isMissing(statuses[current.path]);
+  const changes = useChanges(current && !currentMissing ? current.path : null, current && statuses[current.path]);
+  const fileSource = hoveredFile ?? (committing ? draft : null);
+  const fileLines = useFileActionCommands(fileSource);
+
+  /** The Command Preview: what is being confirmed, pointed at, drafted or running. */
+  function previewLines(): string[] | null {
+    if (!current || showSettings) return null;
+    if (confirmingPush) return [actions.commandFor("push")];
+    if (hovered) return [actions.commandFor(hovered)];
+    if (fileSource) {
+      if (!fileLines) return null;
+      return committing && previewPush ? [...fileLines, actions.commandFor("push")] : fileLines;
+    }
+    return running?.commands.length ? running.commands : null;
+  }
+  const previewed = previewLines();
 
   return (
     <div className="flex h-full">
@@ -200,58 +249,86 @@ export default function App() {
         <RepoList repos={repos} statuses={statuses} selected={selected} onSelect={select} />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <main
-          className={cn(
-            "flex flex-1 flex-col items-center gap-2 overflow-y-auto p-6 text-muted-foreground",
-            // Settings can outgrow the window; centring would push its top out of scroll reach.
-            showSettings ? "justify-start" : "justify-center",
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <main
+            className={cn(
+              "flex flex-1 flex-col items-center gap-2 overflow-y-auto p-6 text-muted-foreground",
+              // Settings and a Repo's changes can outgrow the window; centring would push their top out of scroll reach.
+              showSettings || current ? "justify-start" : "justify-center",
+            )}
+          >
+            {showSettings ? (
+              <SettingsView settings={settings} onRemoveScanRoot={onRemoveScanRoot} onUnexclude={onUnexclude} />
+            ) : current ? (
+              <>
+                <GitBranch className="size-6" />
+                <p className="font-medium text-foreground">{current.name}</p>
+                <p className="font-mono text-xs">{current.path}</p>
+                {currentMissing && (
+                  <p className="text-sm text-destructive">This folder is gone or is no longer a git repository.</p>
+                )}
+                {actions.loadError && (
+                  <p className="text-sm text-destructive">Actions are unavailable: {actions.loadError}</p>
+                )}
+                <div className="my-4">
+                  <ActionPanel
+                    repoName={current.name}
+                    running={running?.kind}
+                    disabled={!actions.ready || currentMissing}
+                    confirmingPush={confirmingPush}
+                    onConfirmingPush={setConfirmingPush}
+                    commandFor={actions.commandFor}
+                    onPreview={setHovered}
+                    onRun={(action) => {
+                      // The clicked button is disabled now, so it won't report leaving.
+                      setHovered(null);
+                      actions.run(current, action, true);
+                    }}
+                  />
+                </div>
+                {!currentMissing && (
+                  <ChangesPanel
+                    files={changes.files}
+                    error={changes.error}
+                    disabled={!actions.ready || !!running}
+                    onPreview={setHoveredFile}
+                    onRun={(action) => actions.runFile(current, action)}
+                    onCommit={() => setCommitting(true)}
+                  />
+                )}
+                <Button variant="ghost" size="sm" onClick={() => onRemove(current.path)}>
+                  <ListX />
+                  Remove from list
+                </Button>
+              </>
+            ) : (
+              <p>{repos.length ? "Select a Repo." : "Add a Repo or a Scan Root to get started."}</p>
+            )}
+          </main>
+          {current && committing && changes.files && !showSettings && (
+            <CommitDialog
+              key={current.path}
+              repoName={current.name}
+              files={changes.files}
+              busy={!!running}
+              onDraft={setDraft}
+              onPreviewPush={setPreviewPush}
+              onSubmit={(commit, push) => onCommit(current, commit, push)}
+              onCancel={closeCommit}
+            />
           )}
-        >
-          {showSettings ? (
-            <SettingsView settings={settings} onRemoveScanRoot={onRemoveScanRoot} onUnexclude={onUnexclude} />
-          ) : current ? (
-            <>
-              <GitBranch className="size-6" />
-              <p className="font-medium text-foreground">{current.name}</p>
-              <p className="font-mono text-xs">{current.path}</p>
-              {isMissing(statuses[current.path]) && (
-                <p className="text-sm text-destructive">This folder is gone or is no longer a git repository.</p>
-              )}
-              {actions.loadError && (
-                <p className="text-sm text-destructive">Actions are unavailable: {actions.loadError}</p>
-              )}
-              <div className="my-4">
-                <ActionPanel
-                  repoName={current.name}
-                  running={running}
-                  disabled={!actions.ready || isMissing(statuses[current.path])}
-                  confirmingPush={confirmingPush}
-                  onConfirmingPush={setConfirmingPush}
-                  commandFor={actions.commandFor}
-                  onPreview={setHovered}
-                  onRun={(action) => {
-                  // The clicked button is disabled now, so it won't report leaving.
-                  setHovered(null);
-                  actions.run(current, action, true);
-                }}
-                />
-              </div>
-              <Button variant="ghost" size="sm" onClick={() => onRemove(current.path)}>
-                <ListX />
-                Remove from list
-              </Button>
-            </>
-          ) : (
-            <p>{repos.length ? "Select a Repo." : "Add a Repo or a Scan Root to get started."}</p>
-          )}
-        </main>
+        </div>
         <ActionLog entries={actions.log} />
         <footer
           aria-label="Command Preview"
           className="border-t border-border bg-sidebar px-3 py-1.5 font-mono text-xs text-muted-foreground"
         >
           {previewed ? (
-            <span className="text-foreground">$ {actions.commandFor(previewed)}</span>
+            previewed.map((line, i) => (
+              <p key={i} className="whitespace-pre-wrap text-foreground">
+                $ {line}
+              </p>
+            ))
           ) : (
             <span>{current && !showSettings ? "Point at an Action to see its command." : " "}</span>
           )}

@@ -13,7 +13,7 @@ const ACTIONS: { action: Action; label: string; running: string; icon: React.Rea
 type Props = {
   repoName: string;
   /** The Action this Repo is running, if any; its buttons are disabled meanwhile. */
-  running: Action | undefined;
+  running: string | undefined;
   disabled: boolean;
   /** Whether the Push y/n confirmation is showing. */
   confirmingPush: boolean;

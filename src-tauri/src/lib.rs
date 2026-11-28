@@ -2,6 +2,7 @@
 //! system only through the commands registered here (ADR 0001).
 
 pub mod actions;
+pub mod changes;
 pub mod commands;
 pub mod git;
 pub mod repo_list;
@@ -39,6 +40,9 @@ pub fn run() {
             commands::repo_status,
             commands::action_commands,
             commands::run_action,
+            commands::repo_changes,
+            commands::file_action_commands,
+            commands::run_file_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running git-r-done");
