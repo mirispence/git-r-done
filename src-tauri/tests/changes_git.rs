@@ -167,6 +167,15 @@ fn unstaging_a_rename_unstages_both_sides() {
     assert_eq!(staged_paths(&dir), Vec::<String>::new());
 }
 
+/// A Commit of `paths`, `untracked` naming those git doesn't track yet.
+fn commit(paths_: &[&str], untracked: &[&str], message: &str) -> FileAction {
+    FileAction::Commit { paths: paths(paths_), untracked: paths(untracked), message: message.into() }
+}
+
+fn committed(dir: &Path) -> String {
+    git(dir, &["show", "--name-status", "--format=", "HEAD"]).trim_end().to_string()
+}
+
 #[test]
 fn commit_records_only_the_chosen_files_with_the_message() {
     let tmp = tempfile::tempdir().unwrap();
@@ -178,24 +187,61 @@ fn commit_records_only_the_chosen_files_with_the_message() {
     git(&dir, &["add", "left out.txt"]);
     write(&dir, "kept.txt", "also left out");
 
-    let runs = run(
-        &dir,
-        &FileAction::Commit {
-            paths: paths(&["edited.txt", "doomed.txt", "new.txt"]),
-            message: "Tidy up\n\nWith a body".into(),
-        },
-    );
+    let runs = run(&dir, &commit(&["edited.txt", "doomed.txt", "new.txt"], &["new.txt"], "Tidy up\n\nWith a body"));
 
     assert_eq!(runs.len(), 2);
     assert_eq!(git(&dir, &["log", "-1", "--format=%B"]).trim_end(), "Tidy up\n\nWith a body");
-    let committed = git(&dir, &["show", "--name-status", "--format=", "HEAD"]);
-    assert_eq!(committed.trim_end(), "D\tdoomed.txt\nM\tedited.txt\nA\tnew.txt");
+    assert_eq!(committed(&dir), "D\tdoomed.txt\nM\tedited.txt\nA\tnew.txt");
     let mut left = list_changes(&dir).unwrap();
     left.sort_by(|a, b| a.path.cmp(&b.path));
     assert_eq!(
         left,
         vec![file("kept.txt", Change::Modified, false, true), file("left out.txt", Change::Added, true, false)]
     );
+}
+
+#[test]
+fn commit_takes_an_already_staged_deletion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    std::fs::remove_file(dir.join("doomed.txt")).unwrap();
+    run(&dir, &FileAction::Stage { paths: paths(&["doomed.txt"]) });
+
+    run(&dir, &commit(&["doomed.txt"], &[], "Remove it"));
+
+    assert_eq!(committed(&dir), "D\tdoomed.txt");
+}
+
+#[test]
+fn commit_takes_both_sides_of_a_staged_rename() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    git(&dir, &["mv", "kept.txt", "moved.txt"]);
+
+    run(&dir, &commit(&["moved.txt", "kept.txt"], &[], "Move it"));
+
+    assert_eq!(committed(&dir), "R100\tkept.txt\tmoved.txt");
+    assert_eq!(list_changes(&dir).unwrap(), vec![]);
+}
+
+#[test]
+fn commit_is_refused_during_a_merge_before_anything_is_staged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    git(&dir, &["checkout", "-q", "-b", "side"]);
+    write(&dir, "kept.txt", "side");
+    git(&dir, &["commit", "-q", "-am", "side"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    write(&dir, "edited.txt", "main");
+    git(&dir, &["commit", "-q", "-am", "main"]);
+    git(&dir, &["merge", "-q", "--no-commit", "--no-ff", "side"]);
+    write(&dir, "new.txt", "new");
+
+    let err = run_file_action(&dir, &commit(&["kept.txt", "new.txt"], &["new.txt"], "Merge")).unwrap_err();
+
+    assert!(err.to_string().contains("merge"), "{err}");
+    let new = list_changes(&dir).unwrap().into_iter().find(|f| f.path == "new.txt").unwrap();
+    assert_eq!(new.change, Change::Untracked, "nothing was staged");
 }
 
 #[test]
@@ -208,7 +254,7 @@ fn the_first_commit_of_a_new_repo() {
     write(&dir, "a.txt", "a");
     write(&dir, "b.txt", "b");
 
-    run(&dir, &FileAction::Commit { paths: paths(&["a.txt"]), message: "first".into() });
+    run(&dir, &commit(&["a.txt"], &["a.txt"], "first"));
 
     assert_eq!(git(&dir, &["ls-tree", "--name-only", "HEAD"]).trim_end(), "a.txt");
 }
@@ -218,7 +264,7 @@ fn a_failed_step_stops_the_ones_after_it() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = repo(&tmp);
 
-    let runs = run_file_action(&dir, &FileAction::Commit { paths: paths(&["no such file"]), message: "x".into() }).unwrap();
+    let runs = run_file_action(&dir, &commit(&["no such file"], &["no such file"], "x")).unwrap();
 
     assert_eq!(runs.len(), 1);
     assert!(!runs[0].ok);
@@ -226,13 +272,16 @@ fn a_failed_step_stops_the_ones_after_it() {
 
 #[test]
 fn each_step_shows_its_exact_command_line() {
-    let commit = FileAction::Commit { paths: paths(&["a.txt", "my notes.md"]), message: "Say \"hi\"".into() };
     assert_eq!(
-        commit.command_lines(),
+        commit(&["a.txt", "my notes.md"], &["my notes.md"], "Say \"hi\"").command_lines(),
         vec![
-            r#"git --literal-pathspecs add -A -- a.txt "my notes.md""#,
+            r#"git --literal-pathspecs add -- "my notes.md""#,
             r#"git --literal-pathspecs commit -m "Say \"hi\"" -- a.txt "my notes.md""#,
         ]
+    );
+    assert_eq!(
+        commit(&["a.txt"], &[], "x").command_lines(),
+        vec!["git --literal-pathspecs commit -m x -- a.txt"]
     );
     let unstage = FileAction::Unstage { paths: paths(&["a.txt"]) };
     assert_eq!(unstage.command_lines(), vec!["git --literal-pathspecs reset -q -- a.txt"]);
@@ -253,6 +302,7 @@ fn runs_report_the_command_that_ran() {
 #[test]
 fn an_action_with_no_files_or_no_message_is_refused() {
     assert!(FileAction::Stage { paths: vec![] }.validate().is_err());
-    assert!(FileAction::Commit { paths: paths(&["a"]), message: " \n".into() }.validate().is_err());
-    assert!(FileAction::Commit { paths: paths(&["a"]), message: "ok".into() }.validate().is_ok());
+    assert!(commit(&["a"], &[], " \n").validate().is_err());
+    assert!(commit(&["a"], &["b"], "ok").validate().is_err(), "an untracked file not being committed");
+    assert!(commit(&["a"], &[], "ok").validate().is_ok());
 }

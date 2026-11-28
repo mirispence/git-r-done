@@ -134,12 +134,35 @@ describe("Commit dialog", () => {
     expect(callArgs("run_file_action")).toEqual([
       {
         path: ALPHA.path,
-        action: { kind: "commit", paths: ["src/edited.ts", "src/new.ts", "old.txt"], message: "Fix it" },
+        action: { kind: "commit", paths: ["src/edited.ts", "src/new.ts", "old.txt"], untracked: [], message: "Fix it" },
       },
     ]);
     await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Commit" })).not.toBeInTheDocument());
     const list = screen.getByRole("list", { name: "Changed files" });
     await vi.waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
+  });
+
+  it("adds a ticked untracked file before committing it", async () => {
+    const dialog = await openCommitDialog();
+
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Commit Message" }), "Fix it");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Commit" }));
+
+    expect(callArgs("run_file_action")).toEqual([
+      {
+        path: ALPHA.path,
+        action: { kind: "commit", paths: FILES.map((f) => f.path), untracked: ["notes.md"], message: "Fix it" },
+      },
+    ]);
+  });
+
+  it("starts a conflicted file unticked", async () => {
+    await openAlpha([changed("clash.ts", "conflicted"), changed("fine.ts", "modified")]);
+    await userEvent.click(await screen.findByRole("button", { name: "Commit…" }));
+    const dialog = screen.getByRole("dialog", { name: "Commit" });
+
+    expect(within(dialog).getByRole("checkbox", { name: "clash.ts" })).not.toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "fine.ts" })).toBeChecked();
   });
 
   it("shows the commit's commands in the Command Preview as the message is typed", async () => {
@@ -149,7 +172,7 @@ describe("Commit dialog", () => {
 
     const paths = FILES.map((f) => f.path).join(" ");
     await vi.waitFor(() => expect(preview()).toHaveTextContent(`$ git commit -m "Fix it" -- ${paths}`));
-    expect(preview()).toHaveTextContent(`$ git add -A -- ${paths}`);
+    expect(preview()).toHaveTextContent("$ git add -- notes.md");
   });
 
   it("previews the push too when pointing at Commit & Push", async () => {

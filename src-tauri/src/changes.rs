@@ -42,8 +42,10 @@ pub struct ChangedFile {
 pub enum FileAction {
     Stage { paths: Vec<String> },
     Unstage { paths: Vec<String> },
-    /// Commits exactly these files, whatever else is staged, with this Commit Message.
-    Commit { paths: Vec<String>, message: String },
+    /// Commits exactly these files, whatever else is staged, with this Commit
+    /// Message. `untracked` names those of them git doesn't track yet: they
+    /// are added first, as a commit can only name files git knows.
+    Commit { paths: Vec<String>, untracked: Vec<String>, message: String },
 }
 
 impl FileAction {
@@ -54,10 +56,13 @@ impl FileAction {
         if paths.is_empty() {
             return Err("No files were chosen.");
         }
-        if let FileAction::Commit { message, .. } = self
-            && message.trim().is_empty()
-        {
-            return Err("The Commit Message is empty.");
+        if let FileAction::Commit { paths, untracked, message } = self {
+            if message.trim().is_empty() {
+                return Err("The Commit Message is empty.");
+            }
+            if !untracked.iter().all(|u| paths.contains(u)) {
+                return Err("An untracked file to add is not one of the files to commit.");
+            }
         }
         Ok(())
     }
@@ -74,10 +79,13 @@ impl FileAction {
         match self {
             FileAction::Stage { paths } => vec![step(&["add", "-A"], &[], paths)],
             FileAction::Unstage { paths } => vec![step(&["reset", "-q"], &[], paths)],
-            // Staging first lets an untracked file be named in the commit;
-            // naming the files commits only them and leaves other staged files be.
-            FileAction::Commit { paths, message } => {
-                vec![step(&["add", "-A"], &[], paths), step(&["commit", "-m"], &[message], paths)]
+            // Naming the files commits only them, deletions and renames
+            // included, and leaves other staged files be. Only untracked
+            // files need adding first: an already-staged deletion is in
+            // neither the index nor the folder, so `git add` would reject it.
+            FileAction::Commit { paths, untracked, message } => {
+                let commit = step(&["commit", "-m"], &[message], paths);
+                if untracked.is_empty() { vec![commit] } else { vec![step(&["add"], &[], untracked), commit] }
             }
         }
     }
@@ -94,6 +102,15 @@ pub fn run_file_action(root: &Path, action: &FileAction) -> Result<Vec<ActionRun
     if !is_repo_root(root) {
         return Err(StatusError::Missing { path: root.display().to_string() });
     }
+    if let FileAction::Commit { .. } = action
+        && let Some(operation) = unfinished_operation(root)
+    {
+        return Err(StatusError::Refused {
+            reason: format!(
+                "A {operation} is in progress, and git can't commit just some files during one.                  Nothing was changed. Finish the {operation} by hand (git commit), or abort it."
+            ),
+        });
+    }
     let mut runs = Vec::new();
     for args in action.steps() {
         let run = run_step(root, &args)?;
@@ -104,6 +121,15 @@ pub fn run_file_action(root: &Path, action: &FileAction) -> Result<Vec<ActionRun
         }
     }
     Ok(runs)
+}
+
+/// The merge, cherry-pick or revert under way in the Repo, if any: git
+/// refuses a commit of named files during one.
+fn unfinished_operation(root: &Path) -> Option<&'static str> {
+    [("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")]
+        .into_iter()
+        .find(|(head, _)| git::run(root, &["rev-parse", "-q", "--verify", head]).is_ok())
+        .map(|(_, operation)| operation)
 }
 
 /// Lists the changed files of the Repo at `root`, untracked ones included

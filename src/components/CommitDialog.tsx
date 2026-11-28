@@ -19,19 +19,25 @@ type Props = {
   onCancel: () => void;
 };
 
+/** Whether a file starts ticked: all do but conflicted ones, which may still hold conflict markers. */
+const tickedAtFirst = (file: ChangedFile) => file.change !== "conflicted";
+
 /**
- * Commits some of a Repo's changed files: all ticked to start with, untick
- * one to leave it out. Commit & Push asks before pushing once the commit is in.
+ * Commits some of a Repo's changed files: all but conflicted ones ticked to
+ * start with, untick one to leave it out. Commit & Push asks before pushing
+ * once the commit is in.
  */
 export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, onSubmit, onCancel }: Props) {
-  /** Files left out. Kept by path, so a file that turns up later starts ticked like the rest. */
-  const [leftOut, setLeftOut] = useState<Set<string>>(new Set());
+  /** Files whose tick the user flipped. Kept by path, so a file that turns up later starts like the rest. */
+  const [flipped, setFlipped] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState("");
   const messageId = useId();
 
-  const ticked = files.filter((f) => !leftOut.has(f.path));
+  const isTicked = (file: ChangedFile) => tickedAtFirst(file) !== flipped.has(file.path);
+  const ticked = files.filter(isTicked);
   const ready = ticked.length > 0 && message.trim() !== "";
-  const commit: FileAction | null = ready ? { kind: "commit", paths: pathsOf(ticked), message } : null;
+  const untracked = ticked.filter((f) => f.change === "untracked").map((f) => f.path);
+  const commit: FileAction | null = ready ? { kind: "commit", paths: pathsOf(ticked), untracked, message } : null;
   const draftKey = commit && JSON.stringify(commit);
 
   useEffect(() => {
@@ -47,7 +53,7 @@ export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, on
   }, [onCancel]);
 
   function toggle(path: string) {
-    setLeftOut((out) => {
+    setFlipped((out) => {
       const next = new Set(out);
       if (!next.delete(path)) next.add(path);
       return next;
@@ -79,7 +85,7 @@ export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, on
                 <input
                   type="checkbox"
                   aria-label={file.path}
-                  checked={!leftOut.has(file.path)}
+                  checked={isTicked(file)}
                   onChange={() => toggle(file.path)}
                 />
                 <ChangeBadge change={file.change} />

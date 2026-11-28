@@ -62,6 +62,7 @@ impl From<StatusError> for UiError {
     fn from(e: StatusError) -> Self {
         match e {
             StatusError::Missing { .. } => Self { kind: "missing", message: e.to_string() },
+            StatusError::Refused { .. } => Self { kind: "refused", message: e.to_string() },
             StatusError::Git(e) => e.into(),
         }
     }

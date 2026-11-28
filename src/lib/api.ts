@@ -119,11 +119,15 @@ export function repoChanges(path: string): Promise<ChangedFile[]> {
   return invoke<ChangedFile[]>("repo_changes", { path });
 }
 
-/** An Action on some of a Repo's changed files. Commit commits exactly `paths`, whatever else is staged. */
+/**
+ * An Action on some of a Repo's changed files. Commit commits exactly `paths`,
+ * whatever else is staged; `untracked` names those of them git doesn't track
+ * yet, which are added first.
+ */
 export type FileAction =
   | { kind: "stage"; paths: string[] }
   | { kind: "unstage"; paths: string[] }
-  | { kind: "commit"; paths: string[]; message: string };
+  | { kind: "commit"; paths: string[]; untracked: string[]; message: string };
 
 /** The Command Preview of a file Action, one line per step. Rejects with kind "invalid" for no files or an empty Commit Message. */
 export function fileActionCommands(action: FileAction): Promise<string[]> {
@@ -132,7 +136,8 @@ export function fileActionCommands(action: FileAction): Promise<string[]> {
 
 /**
  * Runs a file Action on a Repo; it counts as used. Resolves with a run per
- * step that ran, a failed step stopping the rest. Rejects like `runAction`.
+ * step that ran, a failed step stopping the rest. Rejects like `runAction`,
+ * and with kind "refused" for a Commit during a merge, cherry-pick or revert.
  */
 export function runFileAction(path: string, action: FileAction): Promise<ActionRun[]> {
   return invoke<ActionRun[]>("run_file_action", { path, action });

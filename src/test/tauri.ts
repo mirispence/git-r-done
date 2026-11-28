@@ -49,8 +49,10 @@ export function fakeFileCommands(action: FileAction): string[] {
       return [`git add -A -- ${paths}`];
     case "unstage":
       return [`git reset -q -- ${paths}`];
-    case "commit":
-      return [`git add -A -- ${paths}`, `git commit -m "${action.message}" -- ${paths}`];
+    case "commit": {
+      const commit = `git commit -m "${action.message}" -- ${paths}`;
+      return action.untracked.length ? [`git add -- ${action.untracked.join(" ")}`, commit] : [commit];
+    }
   }
 }
 
