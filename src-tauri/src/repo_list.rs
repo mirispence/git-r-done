@@ -146,13 +146,16 @@ impl RepoList {
     }
 
     /// Lists the Repos a scan found, except those already listed or excluded.
+    /// A Repo no longer under any Scan Root is skipped too: its root was
+    /// removed while the scan was still walking the disk.
     pub fn add_found(&mut self, found: &[PathBuf]) -> Result<(), StateError> {
         let new: Vec<Repo> = found
             .iter()
             .map(|f| repo_at(f))
             .filter(|f| {
                 let known = |p: &String| same_path(p, &f.path);
-                !self.state.repos.iter().any(|r| known(&r.path)) && !self.state.excluded.iter().any(known)
+                let rooted = self.state.scan_roots.iter().any(|root| is_under(&f.path, root));
+                rooted && !self.state.repos.iter().any(|r| known(&r.path)) && !self.state.excluded.iter().any(known)
             })
             .collect();
         if new.is_empty() {
@@ -468,6 +471,21 @@ mod tests {
         let settings = RepoList::load(&dir.path().join("state.json")).unwrap().settings();
         assert!(settings.scan_roots.is_empty());
         assert!(settings.excluded.is_empty());
+    }
+
+    #[test]
+    fn a_scan_that_finishes_after_its_scan_root_was_removed_adds_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut list, root) = scanned_root(dir.path());
+        list.remove(&path_of(&list, "beta")).unwrap();
+        let in_flight = crate::scan::find_repos_under(&list.scan_roots());
+        repo_root(&root, "gamma");
+        let in_flight_with_gamma = [in_flight, vec![root.join("gamma")]].concat();
+
+        list.remove_scan_root(&list.settings().scan_roots[0].clone()).unwrap();
+        list.add_found(&in_flight_with_gamma).unwrap();
+
+        assert_eq!(listed_names(&list), ["alpha"]);
     }
 
     #[test]
