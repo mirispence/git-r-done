@@ -1,0 +1,63 @@
+# git-r-done
+
+A small desktop window for running everyday git and GitHub commands across many local repositories, without opening an IDE or remembering command syntax.
+
+## Language
+
+### Repositories and the list
+
+**Repo**:
+A local git repository the tool knows about, identified by its root folder.
+_Avoid_: Project, folder, workspace
+
+**Repo List**:
+The set of Repos the tool tracks on this machine. Each operating system has its own.
+_Avoid_: Registry, library, catalog
+
+**Scan Root**:
+A saved folder that is searched for Repos whenever the tool starts or the user asks; Repos found under it join the Repo List.
+_Avoid_: Watch folder, source
+
+**Missing Repo**:
+A Repo on the list whose folder no longer exists or is no longer a git repository.
+_Avoid_: Broken, deleted
+
+**Excluded Repo**:
+A Repo the user removed from the list that sits under a Scan Root; rescans skip it until it is un-excluded.
+_Avoid_: Ignored, hidden
+
+**Repo Status**:
+A Repo's current branch, whether it has uncommitted changes, and how far it is ahead of or behind its remote, as known locally without contacting the remote.
+_Avoid_: State, health
+
+### Running commands
+
+**Action**:
+Something the user asks the tool to do to a Repo, carried out as one or more git or gh commands (e.g. Pull, Commit, Start Task Branch).
+_Avoid_: Operation, task, job
+
+**Command Preview**:
+The exact git or gh command line shown to the user before an Action runs.
+_Avoid_: Dry run
+
+**Commit Message**:
+The text recorded with a commit.
+_Avoid_: Comment
+
+**Main Branch**:
+A Repo's primary branch, taken from the remote's default and otherwise `main` or `master`.
+_Avoid_: Trunk, default branch
+
+**Task Branch**:
+A branch made off the Main Branch for one piece of work, named `<issue#>-<slug>` or `<slug>`.
+_Avoid_: Feature branch, topic branch
+
+**Setup**:
+Turning a plain folder into a Repo: initialising git, writing a `.gitignore`, making the first commit, and creating or linking its GitHub repository.
+_Avoid_: Init, publish, bootstrap
+
+### Sorting
+
+**Last Used**:
+When the user last ran an Action on a Repo through this tool.
+_Avoid_: Last modified, recent
