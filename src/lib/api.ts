@@ -20,6 +20,22 @@ export function addRepo(path: string): Promise<Repo> {
   return invoke<Repo>("add_repo", { path });
 }
 
+/** A Repo's current branch, or the commit a detached HEAD points at. */
+export type Head = { kind: "branch"; name: string } | { kind: "detached"; commit: string };
+
+export type RepoStatus = {
+  head: Head;
+  /** Uncommitted changes, untracked files included. */
+  dirty: boolean;
+  /** Ahead/behind counts; null when the branch has no upstream. */
+  upstream: { ahead: number; behind: number } | null;
+};
+
+/** Reads a Repo's Repo Status from local git (never the remote). */
+export function repoStatus(path: string): Promise<RepoStatus> {
+  return invoke<RepoStatus>("repo_status", { path });
+}
+
 /** Opens the folder picker; null when cancelled. */
 export async function pickFolder(title: string): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title });

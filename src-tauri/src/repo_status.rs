@@ -1,0 +1,135 @@
+//! Repo Status: branch, uncommitted changes and ahead/behind, read from local
+//! git only (`git status` never contacts the remote).
+
+use std::path::Path;
+
+use serde::Serialize;
+
+use crate::git::{self, GitError};
+
+/// A Repo's Repo Status.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoStatus {
+    pub head: Head,
+    /// Whether there are uncommitted changes, untracked files included.
+    pub dirty: bool,
+    /// Ahead/behind counts; `None` when the branch has no upstream.
+    pub upstream: Option<Upstream>,
+}
+
+/// What HEAD points at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Head {
+    Branch { name: String },
+    /// Detached HEAD at this abbreviated commit.
+    Detached { commit: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Upstream {
+    pub ahead: u32,
+    pub behind: u32,
+}
+
+/// Reads the Repo Status of the Repo at `root`. `--no-optional-locks` keeps a
+/// background refresh from taking index locks the user's own git might need.
+pub fn read_status(root: &Path) -> Result<RepoStatus, GitError> {
+    let output = git::run(root, &["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=normal"])?;
+    Ok(parse_status(&output))
+}
+
+/// Parses `git status --porcelain=v2 --branch` output.
+pub fn parse_status(output: &str) -> RepoStatus {
+    let mut branch = None;
+    let mut commit = String::new();
+    let mut upstream = None;
+    let mut dirty = false;
+    for line in output.lines() {
+        if let Some(header) = line.strip_prefix("# ") {
+            let (key, value) = header.split_once(' ').unwrap_or((header, ""));
+            match key {
+                "branch.oid" => commit = value.chars().take(7).collect(),
+                "branch.head" if value != "(detached)" => branch = Some(value.to_string()),
+                "branch.ab" => upstream = parse_ahead_behind(value),
+                _ => {}
+            }
+        } else if !line.is_empty() {
+            dirty = true;
+        }
+    }
+    let head = match branch {
+        Some(name) => Head::Branch { name },
+        None => Head::Detached { commit },
+    };
+    RepoStatus { head, dirty, upstream }
+}
+
+/// `+2 -1` → ahead 2, behind 1.
+fn parse_ahead_behind(value: &str) -> Option<Upstream> {
+    let (ahead, behind) = value.split_once(' ')?;
+    Some(Upstream {
+        ahead: ahead.strip_prefix('+')?.parse().ok()?,
+        behind: behind.strip_prefix('-')?.parse().ok()?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clean_branch_tracking_an_upstream() {
+        let status = parse_status(
+            "# branch.oid 1234567890abcdef1234567890abcdef12345678\n\
+             # branch.head main\n\
+             # branch.upstream origin/main\n\
+             # branch.ab +2 -1\n",
+        );
+        assert_eq!(
+            status,
+            RepoStatus {
+                head: Head::Branch { name: "main".into() },
+                dirty: false,
+                upstream: Some(Upstream { ahead: 2, behind: 1 }),
+            }
+        );
+    }
+
+    #[test]
+    fn a_detached_head_shows_the_short_commit() {
+        let status = parse_status(
+            "# branch.oid 1234567890abcdef1234567890abcdef12345678\n# branch.head (detached)\n",
+        );
+        assert_eq!(status.head, Head::Detached { commit: "1234567".into() });
+        assert_eq!(status.upstream, None);
+    }
+
+    #[test]
+    fn changed_or_untracked_files_mark_it_dirty() {
+        let header = "# branch.oid 1234567890abcdef1234567890abcdef12345678\n# branch.head main\n";
+        let changed = "1 .M N... 100644 100644 100644 abc abc src/lib.rs\n";
+        let untracked = "? notes.txt\n";
+        let conflict = "u UU N... 100644 100644 100644 100644 a b c x.rs\n";
+        assert!(!parse_status(header).dirty);
+        assert!(parse_status(&format!("{header}{changed}")).dirty);
+        assert!(parse_status(&format!("{header}{untracked}")).dirty);
+        assert!(parse_status(&format!("{header}{conflict}")).dirty);
+    }
+
+    #[test]
+    fn a_new_repo_with_no_commits_shows_its_branch() {
+        let status = parse_status("# branch.oid (initial)\n# branch.head main\n");
+        assert_eq!(status.head, Head::Branch { name: "main".into() });
+    }
+
+    #[test]
+    fn an_upstream_that_is_gone_has_no_counts() {
+        // git prints branch.upstream but no branch.ab when the upstream is gone.
+        let status = parse_status(
+            "# branch.oid 1234567890abcdef1234567890abcdef12345678\n# branch.head main\n# branch.upstream origin/main\n",
+        );
+        assert_eq!(status.upstream, None);
+    }
+}
