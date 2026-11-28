@@ -13,10 +13,34 @@ pub struct Repo {
     pub name: String,
 }
 
+/// A Repo on the list, as `list_repos` returns it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedRepo {
+    pub path: String,
+    pub name: String,
+    /// A Missing Repo: its folder is gone or is no longer a git repository.
+    pub missing: bool,
+}
+
+/// What the Settings view shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub scan_roots: Vec<String>,
+    /// Excluded Repos: removed from the list, skipped by rescans.
+    pub excluded: Vec<String>,
+}
+
 /// The on-disk shape of `state.json`.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct State {
     repos: Vec<Repo>,
+    #[serde(default)]
+    scan_roots: Vec<String>,
+    #[serde(default)]
+    excluded: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +61,14 @@ impl StateError {
 pub enum AddRepoError {
     #[error("{path} is not the root folder of a git repository")]
     NotARepoRoot { path: String },
+    #[error(transparent)]
+    State(#[from] StateError),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AddScanRootError {
+    #[error("{path} is not a folder")]
+    NotAFolder { path: String },
     #[error(transparent)]
     State(#[from] StateError),
 }
@@ -88,17 +120,107 @@ impl RepoList {
         if let Some(existing) = self.state.repos.iter().find(|r| same_path(&r.path, &path)) {
             return Ok(existing.clone());
         }
-        let repo = Repo {
-            name: folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-            path,
-        };
-        self.state.repos.push(repo.clone());
-        if let Err(e) = self.save() {
-            // Keep memory matching the file, so a retry saves again.
-            self.state.repos.pop();
-            return Err(e.into());
-        }
+        let repo = repo_at(&folder);
+        self.change(|state| {
+            // Adding an Excluded Repo by hand is the user taking it back.
+            state.excluded.retain(|e| !same_path(e, &repo.path));
+            state.repos.push(repo.clone());
+        })?;
         Ok(repo)
+    }
+
+    /// The list with each Repo's Missing state, checked now.
+    pub fn listed(&self) -> Vec<ListedRepo> {
+        self.state
+            .repos
+            .iter()
+            .map(|r| ListedRepo {
+                path: r.path.clone(),
+                name: r.name.clone(),
+                missing: !Path::new(&r.path).join(".git").exists(),
+            })
+            .collect()
+    }
+
+    pub fn settings(&self) -> Settings {
+        Settings { scan_roots: self.state.scan_roots.clone(), excluded: self.state.excluded.clone() }
+    }
+
+    pub fn scan_roots(&self) -> Vec<PathBuf> {
+        self.state.scan_roots.iter().map(PathBuf::from).collect()
+    }
+
+    /// Saves `folder` as a Scan Root; returns it as stored. Scanning it is the
+    /// caller's job (see [`RepoList::add_found`]), so the list isn't locked
+    /// while the disk is walked.
+    pub fn add_scan_root(&mut self, folder: &Path) -> Result<PathBuf, AddScanRootError> {
+        let not_a_folder = || AddScanRootError::NotAFolder { path: display(folder) };
+        let folder = canonical(folder).map_err(|_| not_a_folder())?;
+        if !folder.is_dir() {
+            return Err(not_a_folder());
+        }
+        let path = display(&folder);
+        if !self.state.scan_roots.iter().any(|r| same_path(r, &path)) {
+            self.change(|state| state.scan_roots.push(path))?;
+        }
+        Ok(folder)
+    }
+
+    /// Lists the Repos a scan found, except those already listed or excluded.
+    pub fn add_found(&mut self, found: &[PathBuf]) -> Result<(), StateError> {
+        let new: Vec<Repo> = found
+            .iter()
+            .map(|f| repo_at(f))
+            .filter(|f| {
+                let known = |p: &String| same_path(p, &f.path);
+                !self.state.repos.iter().any(|r| known(&r.path)) && !self.state.excluded.iter().any(known)
+            })
+            .collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        self.change(|state| {
+            for repo in new {
+                if !state.repos.iter().any(|r| same_path(&r.path, &repo.path)) {
+                    state.repos.push(repo);
+                }
+            }
+        })
+    }
+
+    /// Drops a Repo from the list; its files are never touched. A Repo under a
+    /// Scan Root becomes an Excluded Repo so rescans skip it.
+    pub fn remove(&mut self, path: &str) -> Result<(), StateError> {
+        self.change(|state| {
+            state.repos.retain(|r| !same_path(&r.path, path));
+            let under_a_root = state.scan_roots.iter().any(|root| is_under(path, root));
+            if under_a_root && !state.excluded.iter().any(|e| same_path(e, path)) {
+                state.excluded.push(path.to_owned());
+            }
+        })
+    }
+
+    /// Lets rescans find an Excluded Repo again.
+    pub fn unexclude(&mut self, path: &str) -> Result<(), StateError> {
+        self.change(|state| state.excluded.retain(|e| !same_path(e, path)))
+    }
+
+    /// Forgets a Scan Root. Its Repos stay listed; exclusions no remaining
+    /// root covers are dropped, since nothing rescans them.
+    pub fn remove_scan_root(&mut self, path: &str) -> Result<(), StateError> {
+        self.change(|state| {
+            state.scan_roots.retain(|r| !same_path(r, path));
+            let roots = &state.scan_roots;
+            state.excluded.retain(|e| roots.iter().any(|root| is_under(e, root)));
+        })
+    }
+
+    /// Applies `edit` and saves; if saving fails, memory is put back to match
+    /// the file, so a retry saves again.
+    fn change(&mut self, edit: impl FnOnce(&mut State)) -> Result<(), StateError> {
+        let before = self.state.clone();
+        edit(&mut self.state);
+        self.save().inspect_err(|_| self.state = before)
     }
 
     fn save(&self) -> Result<(), StateError> {
@@ -126,9 +248,22 @@ fn canonical(path: &Path) -> std::io::Result<PathBuf> {
     })
 }
 
+fn repo_at(root: &Path) -> Repo {
+    Repo {
+        name: root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        path: display(root),
+    }
+}
+
 /// Windows paths compare without regard to case.
 fn same_path(a: &str, b: &str) -> bool {
-    if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b }
+    if cfg!(windows) { a.to_lowercase() == b.to_lowercase() } else { a == b }
+}
+
+/// Whether `path` is `root` or inside it, compared folder by folder.
+fn is_under(path: &str, root: &str) -> bool {
+    let fold = |s: &str| if cfg!(windows) { s.to_lowercase() } else { s.to_owned() };
+    Path::new(&fold(path)).starts_with(fold(root))
 }
 
 fn display(path: &Path) -> String {
@@ -232,5 +367,152 @@ mod tests {
         }
 
         assert_eq!(RepoList::load(&state).unwrap().repos().len(), 1);
+    }
+
+    fn rescan(list: &mut RepoList) {
+        let found = crate::scan::find_repos_under(&list.scan_roots());
+        list.add_found(&found).unwrap();
+    }
+
+    fn listed_names(list: &RepoList) -> Vec<String> {
+        let mut names: Vec<_> = list.listed().into_iter().map(|r| r.name).collect();
+        names.sort();
+        names
+    }
+
+    /// A Scan Root holding the Repos `alpha` and `beta`, already added and scanned.
+    fn scanned_root(dir: &Path) -> (RepoList, PathBuf) {
+        let root = dir.join("code");
+        repo_root(&root, "alpha");
+        repo_root(&root, "beta");
+        let mut list = RepoList::load(&dir.join("state.json")).unwrap();
+        list.add_scan_root(&root).unwrap();
+        rescan(&mut list);
+        (list, root)
+    }
+
+    fn path_of(list: &RepoList, name: &str) -> String {
+        list.repos().iter().find(|r| r.name == name).unwrap().path.clone()
+    }
+
+    #[test]
+    fn a_scan_root_lists_the_repos_under_it_and_both_survive_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let (list, _) = scanned_root(dir.path());
+        assert_eq!(listed_names(&list), ["alpha", "beta"]);
+
+        let reloaded = RepoList::load(&dir.path().join("state.json")).unwrap();
+        assert_eq!(listed_names(&reloaded), ["alpha", "beta"]);
+        assert_eq!(reloaded.settings().scan_roots.len(), 1);
+    }
+
+    #[test]
+    fn a_folder_that_does_not_exist_cannot_be_a_scan_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut list = RepoList::load(&dir.path().join("state.json")).unwrap();
+        assert!(matches!(list.add_scan_root(&dir.path().join("gone")), Err(AddScanRootError::NotAFolder { .. })));
+        assert!(list.settings().scan_roots.is_empty());
+    }
+
+    #[test]
+    fn adding_the_same_scan_root_twice_keeps_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut list, root) = scanned_root(dir.path());
+        list.add_scan_root(&root.join("alpha").join("..")).unwrap();
+        assert_eq!(list.settings().scan_roots.len(), 1);
+    }
+
+    #[test]
+    fn removing_a_repo_under_a_scan_root_excludes_it_from_rescans() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut list, root) = scanned_root(dir.path());
+        let beta = path_of(&list, "beta");
+
+        list.remove(&beta).unwrap();
+        rescan(&mut list);
+        assert_eq!(listed_names(&list), ["alpha"]);
+        assert!(root.join("beta").join(".git").exists(), "files on disk are untouched");
+
+        let mut reloaded = RepoList::load(&dir.path().join("state.json")).unwrap();
+        assert_eq!(reloaded.settings().excluded, [beta]);
+        rescan(&mut reloaded);
+        assert_eq!(listed_names(&reloaded), ["alpha"]);
+    }
+
+    #[test]
+    fn removing_a_repo_outside_any_scan_root_does_not_exclude_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut list, _) = scanned_root(dir.path());
+        let loose = list.add(&repo_root(dir.path(), "loose")).unwrap();
+
+        list.remove(&loose.path).unwrap();
+
+        assert_eq!(listed_names(&list), ["alpha", "beta"]);
+        assert!(list.settings().excluded.is_empty());
+    }
+
+    #[test]
+    fn an_unexcluded_repo_is_found_by_the_next_rescan() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut list, _) = scanned_root(dir.path());
+        let beta = path_of(&list, "beta");
+        list.remove(&beta).unwrap();
+
+        list.unexclude(&beta).unwrap();
+        rescan(&mut list);
+
+        assert_eq!(listed_names(&list), ["alpha", "beta"]);
+        assert!(list.settings().excluded.is_empty());
+    }
+
+    #[test]
+    fn adding_an_excluded_repo_by_hand_unexcludes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut list, root) = scanned_root(dir.path());
+        list.remove(&path_of(&list, "beta")).unwrap();
+
+        list.add(&root.join("beta")).unwrap();
+
+        assert!(list.settings().excluded.is_empty());
+    }
+
+    #[test]
+    fn removing_a_scan_root_keeps_its_repos_and_drops_its_exclusions() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut list, _) = scanned_root(dir.path());
+        list.remove(&path_of(&list, "beta")).unwrap();
+        let root = list.settings().scan_roots[0].clone();
+
+        list.remove_scan_root(&root).unwrap();
+
+        assert_eq!(listed_names(&list), ["alpha"]);
+        let settings = RepoList::load(&dir.path().join("state.json")).unwrap().settings();
+        assert!(settings.scan_roots.is_empty());
+        assert!(settings.excluded.is_empty());
+    }
+
+    #[test]
+    fn a_repo_whose_folder_is_gone_or_no_longer_a_repo_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (list, root) = scanned_root(dir.path());
+        std::fs::remove_dir_all(root.join("alpha")).unwrap();
+        std::fs::remove_dir_all(root.join("beta").join(".git")).unwrap();
+        let gamma = repo_root(&root, "gamma");
+        let mut list = list;
+        list.add(&gamma).unwrap();
+
+        let missing: Vec<_> = list.listed().into_iter().map(|r| (r.name, r.missing)).collect();
+        assert_eq!(missing, [("alpha".into(), true), ("beta".into(), true), ("gamma".into(), false)]);
+    }
+
+    #[test]
+    fn a_rescan_keeps_missing_repos_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut list, root) = scanned_root(dir.path());
+        std::fs::remove_dir_all(root.join("alpha")).unwrap();
+
+        rescan(&mut list);
+
+        assert_eq!(listed_names(&list), ["alpha", "beta"]);
     }
 }

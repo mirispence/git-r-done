@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-import { errorMessage, repoStatus, type Repo, type RepoStatus } from "@/lib/api";
+import { errorMessage, repoStatus, type ListedRepo, type RepoStatus } from "@/lib/api";
 
 /** A Repo's last read status, or why it couldn't be read. */
 export type StatusEntry = { status: RepoStatus } | { error: string };
@@ -11,7 +11,7 @@ export type StatusEntry = { status: RepoStatus } | { error: string };
  * whenever the list changes and when the window regains focus; `refresh`
  * re-reads on demand. Each Repo's result lands as soon as it is ready.
  */
-export function useRepoStatuses(repos: Repo[]) {
+export function useRepoStatuses(repos: ListedRepo[]) {
   const [statuses, setStatuses] = useState<Record<string, StatusEntry>>({});
   const reposRef = useRef(repos);
   reposRef.current = repos;
@@ -20,7 +20,8 @@ export function useRepoStatuses(repos: Repo[]) {
   const latest = useRef<Record<string, number>>({});
 
   const refresh = useCallback(() => {
-    for (const { path } of reposRef.current) {
+    for (const { path, missing } of reposRef.current) {
+      if (missing) continue; // nothing to read; the row says Missing
       const read = (latest.current[path] ?? 0) + 1;
       latest.current[path] = read;
       const settle = (entry: StatusEntry) => {

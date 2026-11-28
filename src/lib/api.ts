@@ -12,12 +12,49 @@ export type Repo = {
 /** How a command error reaches the UI. */
 export type UiError = { kind: string; message: string };
 
-export function listRepos(): Promise<Repo[]> {
-  return invoke<Repo[]>("list_repos");
+/** A Repo on the list; `missing` marks a Missing Repo. */
+export type ListedRepo = Repo & { missing: boolean };
+
+export type Settings = {
+  scanRoots: string[];
+  /** Excluded Repos: removed from the list, skipped by rescans. */
+  excluded: string[];
+};
+
+export function listRepos(): Promise<ListedRepo[]> {
+  return invoke<ListedRepo[]>("list_repos");
 }
 
 export function addRepo(path: string): Promise<Repo> {
   return invoke<Repo>("add_repo", { path });
+}
+
+/** Drops a Repo from the list (never its files); returns the new list. */
+export function removeRepo(path: string): Promise<ListedRepo[]> {
+  return invoke<ListedRepo[]>("remove_repo", { path });
+}
+
+/** Saves a Scan Root and lists the Repos under it; returns the new list. */
+export function addScanRoot(path: string): Promise<ListedRepo[]> {
+  return invoke<ListedRepo[]>("add_scan_root", { path });
+}
+
+/** Searches every Scan Root for new Repos; returns the new list. */
+export function rescan(): Promise<ListedRepo[]> {
+  return invoke<ListedRepo[]>("rescan");
+}
+
+export function getSettings(): Promise<Settings> {
+  return invoke<Settings>("settings");
+}
+
+export function unexcludeRepo(path: string): Promise<Settings> {
+  return invoke<Settings>("unexclude_repo", { path });
+}
+
+/** Forgets a Scan Root; its Repos stay listed. */
+export function removeScanRoot(path: string): Promise<Settings> {
+  return invoke<Settings>("remove_scan_root", { path });
 }
 
 /** A Repo's current branch, or the commit a detached HEAD points at. */

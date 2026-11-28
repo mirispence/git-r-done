@@ -1,9 +1,9 @@
 import { cn } from "@/lib/utils";
-import type { Repo } from "@/lib/api";
+import type { ListedRepo } from "@/lib/api";
 import type { StatusEntry } from "@/lib/useRepoStatuses";
 
 type Props = {
-  repos: Repo[];
+  repos: ListedRepo[];
   statuses: Record<string, StatusEntry>;
   selected: string | null;
   onSelect: (path: string) => void;
@@ -29,14 +29,26 @@ export function RepoList({ repos, statuses, selected, onSelect }: Props) {
               )}
             >
               <span className="flex w-full items-center gap-1.5">
-                <span data-slot="repo-name" className={cn("truncate", isSelected && "font-medium")}>
+                <span
+                  data-slot="repo-name"
+                  className={cn("truncate", isSelected && "font-medium", repo.missing && "text-muted-foreground")}
+                >
                   {repo.name}
                 </span>
                 {entry && "status" in entry && entry.status.dirty && (
                   <span role="img" aria-label="Uncommitted changes" className="size-2 shrink-0 rounded-full bg-brand" />
                 )}
               </span>
-              <StatusLine entry={entry} />
+              {repo.missing ? (
+                <span
+                  title="This folder is gone or is no longer a git repository"
+                  className="text-xs font-medium text-destructive"
+                >
+                  Missing
+                </span>
+              ) : (
+                <StatusLine entry={entry} />
+              )}
             </button>
           </li>
         );
