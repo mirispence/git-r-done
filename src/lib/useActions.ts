@@ -24,6 +24,9 @@ export function useActions(onDone: (path: string) => void) {
   const [commands, setCommands] = useState<Partial<Record<Action, string>>>({});
   const [busy, setBusy] = useState<Record<string, Action>>({});
   const [log, setLog] = useState<LogEntry[]>([]);
+  const [fetchingAll, setFetchingAll] = useState(false);
+  /** Mirrors `fetchingAll` synchronously, so batches never overlap. */
+  const fetchAllRunning = useRef(false);
   /** Mirrors `busy` synchronously, so two quick clicks can't both start. */
   const running = useRef(new Set<string>());
   const nextId = useRef(0);
@@ -65,17 +68,28 @@ export function useActions(onDone: (path: string) => void) {
     [commandFor, onDone],
   );
 
-  /** Fetches every given Repo not already busy, a few at a time. Leaves Last Used alone. */
+  /**
+   * Fetches every given Repo not already busy, a few at a time. Leaves Last
+   * Used alone. Ignored while a previous Fetch all is still running.
+   */
   const fetchAll = useCallback(
     async (repos: Repo[]) => {
+      if (fetchAllRunning.current) return;
+      fetchAllRunning.current = true;
+      setFetchingAll(true);
       const queue = repos.filter((r) => !running.current.has(r.path));
       const worker = async () => {
         for (let repo = queue.shift(); repo; repo = queue.shift()) await run(repo, "fetch", false);
       };
-      await Promise.all(Array.from({ length: FETCH_ALL_LIMIT }, worker));
+      try {
+        await Promise.all(Array.from({ length: FETCH_ALL_LIMIT }, worker));
+      } finally {
+        fetchAllRunning.current = false;
+        setFetchingAll(false);
+      }
     },
     [run],
   );
 
-  return { commandFor, busy, log, run, fetchAll };
+  return { commandFor, busy, log, run, fetchAll, fetchingAll };
 }

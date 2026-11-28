@@ -28,7 +28,9 @@ type Props = {
 export function ActionPanel(props: Props) {
   const { repoName, running, disabled, confirmingPush, onConfirmingPush, commandFor, onPreview, onRun } = props;
 
+  /** Answers the Push confirmation; a yes is held until any running Action ends. */
   function answer(yes: boolean) {
+    if (yes && running) return;
     onConfirmingPush(false);
     if (yes) onRun("push");
   }
@@ -73,7 +75,7 @@ export function ActionPanel(props: Props) {
           <span>
             Push <strong>{repoName}</strong>? Runs <code className="font-mono text-xs">{commandFor("push")}</code>
           </span>
-          <Button size="sm" autoFocus onClick={() => answer(true)}>
+          <Button size="sm" autoFocus disabled={!!running} onClick={() => answer(true)}>
             Yes (y)
           </Button>
           <Button size="sm" variant="outline" onClick={() => answer(false)}>

@@ -6,7 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::git;
-use crate::repo_status::StatusError;
+use crate::repo_status::{StatusError, read_status};
 use crate::scan::is_repo_root;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -52,16 +52,21 @@ pub fn run(root: &Path, action: Action) -> Result<ActionRun, StatusError> {
         return Err(StatusError::Missing { path: root.display().to_string() });
     }
     let (ok, output) = git::run_combined(root, action.args()).map_err(git::GitError::from)?;
-    let explanation = (!ok).then(|| explain(action, &output)).flatten();
+    let explanation = if ok { None } else { explain(root, action) };
     Ok(ActionRun { command: action.command_line(), ok, output, explanation })
 }
 
-fn explain(action: Action, output: &str) -> Option<String> {
-    let diverged = output.to_lowercase().contains("not possible to fast-forward");
+/// A plain-language reason for a failed Action, where there is one. Pull's
+/// divergence is read from the Repo Status rather than git's message, which
+/// is translated in other locales.
+fn explain(root: &Path, action: Action) -> Option<String> {
+    let upstream = read_status(root).ok()?.upstream?;
+    let diverged = upstream.ahead > 0 && upstream.behind > 0;
     (action == Action::Pull && diverged).then(|| {
-        "Pull stopped: this branch and its remote have diverged (each has commits the other lacks), \
-         so it can't fast-forward. Nothing was changed. Merge or rebase by hand to combine them."
-            .to_string()
+        format!(
+            "Pull stopped: this branch and its remote have diverged ({} local and {} remote commits the other              lacks), so it can't fast-forward. Nothing was changed. Merge or rebase by hand to combine them.",
+            upstream.ahead, upstream.behind
+        )
     })
 }
 
@@ -71,7 +76,7 @@ mod tests {
     use std::path::PathBuf;
     use std::process::Command;
 
-    use crate::repo_status::{Upstream, read_status};
+    use crate::repo_status::Upstream;
 
     /// Runs git for test setup, with an identity so commits work anywhere.
     fn git(dir: &Path, args: &[&str]) -> String {

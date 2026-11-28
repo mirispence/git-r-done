@@ -163,7 +163,7 @@ export default function App() {
         <div className="flex items-center justify-between py-1 pr-1.5 pl-3">
           <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Repos</span>
           <span className="flex items-center">
-            <IconButton label="Fetch all" title="Fetch every Repo" onClick={onFetchAll}>
+            <IconButton label="Fetch all" title="Fetch every Repo" onClick={onFetchAll} disabled={actions.fetchingAll}>
               <CloudDownload />
             </IconButton>
             <IconButton label="Refresh status" onClick={refresh}>
@@ -221,7 +221,11 @@ export default function App() {
                   onConfirmingPush={setConfirmingPush}
                   commandFor={actions.commandFor}
                   onPreview={setHovered}
-                  onRun={(action) => actions.run(current, action, true)}
+                  onRun={(action) => {
+                  // The clicked button is disabled now, so it won't report leaving.
+                  setHovered(null);
+                  actions.run(current, action, true);
+                }}
                 />
               </div>
               <Button variant="ghost" size="sm" onClick={() => onRemove(current.path)}>
@@ -253,17 +257,19 @@ type IconButtonProps = {
   label: string;
   title?: string;
   pressed?: boolean;
+  disabled?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 };
 
-function IconButton({ label, title, pressed, onClick, children }: IconButtonProps) {
+function IconButton({ label, title, pressed, disabled, onClick, children }: IconButtonProps) {
   return (
     <Button
       variant="ghost"
       size="icon"
       className="size-8"
       onClick={onClick}
+      disabled={disabled}
       title={title ?? label}
       aria-label={label}
       aria-pressed={pressed}

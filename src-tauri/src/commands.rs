@@ -12,7 +12,7 @@ use crate::actions::{self, Action, ActionRun};
 use crate::git::GitError;
 use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, Settings, StateError};
 use crate::repo_status::{RepoStatus, StatusError, read_status};
-use crate::scan::{find_repos, find_repos_under};
+use crate::scan::{find_repos, find_repos_under, is_repo_root};
 
 pub type AppRepoList = Mutex<RepoList>;
 type ListState<'a> = tauri::State<'a, AppRepoList>;
@@ -183,7 +183,8 @@ pub async fn run_action(
     busy: tauri::State<'_, BusyRepos>,
 ) -> Result<ActionRun, UiError> {
     let _busy = Busy::claim(&busy, &path)?;
-    if user_triggered {
+    // A Missing Repo is refused before it can count as used.
+    if user_triggered && is_repo_root(Path::new(&path)) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         lock(&list).touch(&path, now)?;
     }
