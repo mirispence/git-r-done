@@ -80,6 +80,15 @@ describe("Changed files", () => {
     ]);
   });
 
+  it("stages further edits to a staged rename by its new path only", async () => {
+    const renamed = { ...changed("moved.ts", "renamed", true), origPath: "was.ts", unstaged: true };
+    const list = await openAlpha([renamed]);
+
+    await userEvent.click(await within(list).findByRole("button", { name: "Stage moved.ts" }));
+
+    expect(callArgs("run_file_action")).toEqual([{ path: ALPHA.path, action: { kind: "stage", paths: ["moved.ts"] } }]);
+  });
+
   it("shows the stage command in the Command Preview", async () => {
     const list = await openAlpha();
 

@@ -42,7 +42,9 @@ export function ChangesPanel({ files, error, disabled, onPreview, onRun, onCommi
   if (!files) return null;
 
   const fileButton = (file: ChangedFile, kind: "stage" | "unstage") => {
-    const action: FileAction = { kind, paths: pathsOf([file]) };
+    // A staged rename's old path is gone from the index and the folder, so
+    // staging further edits names only the new one; unstaging needs both.
+    const action: FileAction = { kind, paths: kind === "stage" ? [file.path] : pathsOf([file]) };
     const label = kind === "stage" ? "Stage" : "Unstage";
     return (
       <Button

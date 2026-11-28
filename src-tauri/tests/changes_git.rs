@@ -273,10 +273,10 @@ fn a_failed_step_stops_the_ones_after_it() {
 #[test]
 fn each_step_shows_its_exact_command_line() {
     assert_eq!(
-        commit(&["a.txt", "my notes.md"], &["my notes.md"], "Say \"hi\"").command_lines(),
+        commit(&["a.txt", "my notes.md"], &["my notes.md"], "Say \"hi\" to $HOME, it's done").command_lines(),
         vec![
-            r#"git --literal-pathspecs add -- "my notes.md""#,
-            r#"git --literal-pathspecs commit -m "Say \"hi\"" -- a.txt "my notes.md""#,
+            r#"git --literal-pathspecs add -- 'my notes.md'"#,
+            r#"git --literal-pathspecs commit -m 'Say "hi" to $HOME, it''s done' -- a.txt 'my notes.md'"#,
         ]
     );
     assert_eq!(
