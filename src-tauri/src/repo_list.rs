@@ -50,8 +50,8 @@ pub struct RepoList {
 impl RepoList {
     /// Loads the list from `file`; a missing file is an empty list.
     pub fn load(file: &Path) -> Result<Self, StateError> {
-        let state = match std::fs::read_to_string(file) {
-            Ok(text) => serde_json::from_str(&text).map_err(|source| StateError::Parse { path: display(file), source })?,
+        let state = match std::fs::read(file) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|source| StateError::Parse { path: display(file), source })?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
             Err(e) => return Err(StateError::io(file)(e)),
         };
@@ -186,6 +186,18 @@ mod tests {
         assert!(list.repos().is_empty());
         let kept = std::fs::read_to_string(dir.path().join("state.json.bad")).unwrap();
         assert_eq!(kept, "{ not json");
+    }
+
+    #[test]
+    fn a_state_file_that_is_not_utf8_is_set_aside_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        std::fs::write(&state, [0xff, 0xfe, 0x00]).unwrap();
+
+        let list = RepoList::load_or_reset(&state).unwrap();
+
+        assert!(list.repos().is_empty());
+        assert_eq!(std::fs::read(dir.path().join("state.json.bad")).unwrap(), [0xff, 0xfe, 0x00]);
     }
 
     #[test]
