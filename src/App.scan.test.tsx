@@ -44,15 +44,36 @@ describe("Scan Roots", () => {
 
     await vi.waitFor(async () => expect(await listedNames()).toEqual(["alpha", "beta"]));
   });
+
+  it("shows what a scan found even when a refresh overtook it", async () => {
+    const state = backend({ scanRoots: [ROOT], found: { [ROOT]: [ALPHA] } });
+    render(<App />);
+    await vi.waitFor(async () => expect(await listedNames()).toEqual(["alpha"]));
+    const real = invoke.getMockImplementation()!;
+    let finishScan!: () => void;
+    const scanWalking = new Promise<void>((resolve) => (finishScan = resolve));
+    invoke.mockImplementation(async (command: string, args?: unknown) => {
+      if (command === "rescan") await scanWalking;
+      return real(command, args);
+    });
+
+    state.found[ROOT].push(BETA);
+    await userEvent.click(screen.getByRole("button", { name: "Rescan" }));
+    focusWindow(); // reads the list before the scan has saved beta
+    await vi.waitFor(() => expect(calls("list_repos")).toBe(2));
+    finishScan();
+
+    await vi.waitFor(async () => expect(await listedNames()).toEqual(["alpha", "beta"]));
+  });
 });
 
 describe("Missing Repos", () => {
-  it("marks a Missing Repo and does not read its status", async () => {
-    backend({ repos: [{ ...ALPHA, missing: true }] });
+  it("marks a Missing Repo without holding up the others", async () => {
+    backend({ repos: [{ ...ALPHA, missing: true }, BETA] });
     render(<App />);
 
     await vi.waitFor(async () => expect(within(await row("alpha")).getByText("Missing")).toBeInTheDocument());
-    expect(calls("repo_status")).toBe(0);
+    expect(await row("beta")).toHaveTextContent("main");
   });
 
   it("clears the Missing mark when the folder is back and the window regains focus", async () => {

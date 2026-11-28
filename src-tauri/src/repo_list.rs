@@ -15,16 +15,6 @@ pub struct Repo {
     pub name: String,
 }
 
-/// A Repo on the list, as `list_repos` returns it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListedRepo {
-    pub path: String,
-    pub name: String,
-    /// A Missing Repo: its folder is gone or is no longer a git repository.
-    pub missing: bool,
-}
-
 /// What the Settings view shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,13 +121,6 @@ impl RepoList {
         Ok(repo)
     }
 
-    /// The list with each Repo's Missing state, checked now. This touches the
-    /// disk; the commands use [`check_missing`] on a copy instead, so a slow
-    /// drive never holds the list lock.
-    pub fn listed(&self) -> Vec<ListedRepo> {
-        check_missing(self.state.repos.clone())
-    }
-
     pub fn settings(&self) -> Settings {
         Settings { scan_roots: self.state.scan_roots.clone(), excluded: self.state.excluded.clone() }
     }
@@ -242,14 +225,6 @@ fn canonical(path: &Path) -> std::io::Result<PathBuf> {
         Some(local) => PathBuf::from(local),
         None => resolved,
     })
-}
-
-/// Marks each Repo whose folder is gone or no longer a repo as a Missing Repo.
-pub fn check_missing(repos: Vec<Repo>) -> Vec<ListedRepo> {
-    repos
-        .into_iter()
-        .map(|r| ListedRepo { missing: !is_repo_root(Path::new(&r.path)), path: r.path, name: r.name })
-        .collect()
 }
 
 fn repo_at(root: &Path) -> Repo {
@@ -379,7 +354,7 @@ mod tests {
     }
 
     fn listed_names(list: &RepoList) -> Vec<String> {
-        let mut names: Vec<_> = list.listed().into_iter().map(|r| r.name).collect();
+        let mut names: Vec<_> = list.repos().iter().map(|r| r.name.clone()).collect();
         names.sort();
         names
     }
@@ -493,20 +468,6 @@ mod tests {
         let settings = RepoList::load(&dir.path().join("state.json")).unwrap().settings();
         assert!(settings.scan_roots.is_empty());
         assert!(settings.excluded.is_empty());
-    }
-
-    #[test]
-    fn a_repo_whose_folder_is_gone_or_no_longer_a_repo_is_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        let (list, root) = scanned_root(dir.path());
-        std::fs::remove_dir_all(root.join("alpha")).unwrap();
-        std::fs::remove_dir_all(root.join("beta").join(".git")).unwrap();
-        let gamma = repo_root(&root, "gamma");
-        let mut list = list;
-        list.add(&gamma).unwrap();
-
-        let missing: Vec<_> = list.listed().into_iter().map(|r| (r.name, r.missing)).collect();
-        assert_eq!(missing, [("alpha".into(), true), ("beta".into(), true), ("gamma".into(), false)]);
     }
 
     #[test]

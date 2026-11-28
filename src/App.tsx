@@ -16,13 +16,13 @@ import {
   removeScanRoot,
   rescan,
   unexcludeRepo,
-  type ListedRepo,
+  type Repo,
   type Settings,
 } from "@/lib/api";
-import { useRepoStatuses } from "@/lib/useRepoStatuses";
+import { isMissing, useRepoStatuses } from "@/lib/useRepoStatuses";
 
 export default function App() {
-  const [repos, setRepos] = useState<ListedRepo[]>([]);
+  const [repos, setRepos] = useState<Repo[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -42,14 +42,20 @@ export default function App() {
   /** The last list request started; an older one that finishes late is dropped. */
   const listRequest = useRef(0);
 
-  /** Shows the list a command returns, unless a newer request has started. */
-  async function showList(request: () => Promise<ListedRepo[]>) {
+  /**
+   * Shows the list a command returns, unless a newer request has started.
+   * A newer request may have read the list before this command changed it
+   * (a scan still walking the disk), so a superseded change is followed by
+   * a fresh read.
+   */
+  async function showList(request: () => Promise<Repo[]>) {
     const ticket = ++listRequest.current;
     const list = await request();
     if (ticket === listRequest.current) setRepos(list);
+    else if (request !== listRepos) await showList(listRepos);
   }
 
-  /** Re-reads the list, so Missing marks are rechecked, and with it every Repo Status. */
+  /** Re-reads the list, and with it every Repo Status and Missing mark. */
   function refresh() {
     run(() => showList(listRepos));
   }
@@ -166,7 +172,7 @@ export default function App() {
             <GitBranch className="size-6" />
             <p className="font-medium text-foreground">{current.name}</p>
             <p className="font-mono text-xs">{current.path}</p>
-            {current.missing && (
+            {isMissing(statuses[current.path]) && (
               <p className="text-sm text-destructive">This folder is gone or is no longer a git repository.</p>
             )}
             <Button variant="outline" size="sm" className="mt-2" onClick={() => onRemove(current.path)}>

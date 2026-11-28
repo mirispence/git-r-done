@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use git_r_done_lib::repo_status::{Head, Upstream, read_status};
+use git_r_done_lib::repo_status::{Head, StatusError, Upstream, read_status};
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git").args(args).current_dir(dir).output().unwrap();
@@ -42,10 +42,10 @@ fn reads_branch_changes_and_ahead_count_without_the_remote() {
 }
 
 #[test]
-fn a_folder_that_is_not_a_repo_is_an_error() {
+fn a_folder_that_is_gone_or_not_a_repo_is_missing() {
     let dir = tempfile::tempdir().unwrap();
-    let err = read_status(dir.path()).unwrap_err();
-    assert!(err.to_string().to_lowercase().contains("not a git repository"), "{err}");
+    assert!(matches!(read_status(dir.path()), Err(StatusError::Missing { .. })));
+    assert!(matches!(read_status(&dir.path().join("gone")), Err(StatusError::Missing { .. })));
 }
 
 #[test]

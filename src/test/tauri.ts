@@ -48,7 +48,7 @@ export function backend({
   found = {},
 }: Backend = {}) {
   const state = { repos, scanRoots, excluded, found };
-  const listed = () => state.repos.map((r) => ({ ...r, missing: !!r.missing }));
+  const listed = () => state.repos.map(({ path, name }) => ({ path, name }));
   const settings = () => ({ scanRoots: [...state.scanRoots], excluded: [...state.excluded] });
   const scan = (root: string) => {
     for (const repo of state.found[root] ?? []) {
@@ -92,6 +92,9 @@ export function backend({
         state.excluded = state.excluded.filter((e) => state.scanRoots.some((root) => isUnder(e, root)));
         return settings();
       case "repo_status": {
+        if (state.repos.find((r) => r.path === path)?.missing) {
+          throw { kind: "missing", message: `${path} is gone or is no longer a git repository` };
+        }
         const status = statuses[path] ?? CLEAN_MAIN;
         if ("error" in status) throw { kind: "git", message: status.error };
         return status;

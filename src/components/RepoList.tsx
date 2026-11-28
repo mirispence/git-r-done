@@ -1,9 +1,9 @@
 import { cn } from "@/lib/utils";
-import type { ListedRepo } from "@/lib/api";
-import type { StatusEntry } from "@/lib/useRepoStatuses";
+import type { Repo } from "@/lib/api";
+import { isMissing, type StatusEntry } from "@/lib/useRepoStatuses";
 
 type Props = {
-  repos: ListedRepo[];
+  repos: Repo[];
   statuses: Record<string, StatusEntry>;
   selected: string | null;
   onSelect: (path: string) => void;
@@ -31,7 +31,7 @@ export function RepoList({ repos, statuses, selected, onSelect }: Props) {
               <span className="flex w-full items-center gap-1.5">
                 <span
                   data-slot="repo-name"
-                  className={cn("truncate", isSelected && "font-medium", repo.missing && "text-muted-foreground")}
+                  className={cn("truncate", isSelected && "font-medium", isMissing(entry) && "text-muted-foreground")}
                 >
                   {repo.name}
                 </span>
@@ -39,16 +39,7 @@ export function RepoList({ repos, statuses, selected, onSelect }: Props) {
                   <span role="img" aria-label="Uncommitted changes" className="size-2 shrink-0 rounded-full bg-brand" />
                 )}
               </span>
-              {repo.missing ? (
-                <span
-                  title="This folder is gone or is no longer a git repository"
-                  className="text-xs font-medium text-destructive"
-                >
-                  Missing
-                </span>
-              ) : (
-                <StatusLine entry={entry} />
-              )}
+              <StatusLine entry={entry} />
             </button>
           </li>
         );
@@ -59,6 +50,13 @@ export function RepoList({ repos, statuses, selected, onSelect }: Props) {
 
 function StatusLine({ entry }: { entry: StatusEntry | undefined }) {
   if (!entry) return <span className="text-xs text-muted-foreground">…</span>;
+  if ("missing" in entry) {
+    return (
+      <span title="This folder is gone or is no longer a git repository" className="text-xs font-medium text-destructive">
+        Missing
+      </span>
+    );
+  }
   if ("error" in entry) {
     return (
       <span title={entry.error} className="text-xs text-destructive">
