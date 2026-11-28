@@ -163,7 +163,12 @@ export default function App() {
         <div className="flex items-center justify-between py-1 pr-1.5 pl-3">
           <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Repos</span>
           <span className="flex items-center">
-            <IconButton label="Fetch all" title="Fetch every Repo" onClick={onFetchAll} disabled={actions.fetchingAll}>
+            <IconButton
+              label="Fetch all"
+              title="Fetch every Repo"
+              onClick={onFetchAll}
+              disabled={!actions.ready || actions.fetchingAll}
+            >
               <CloudDownload />
             </IconButton>
             <IconButton label="Refresh status" onClick={refresh}>
@@ -212,11 +217,14 @@ export default function App() {
               {isMissing(statuses[current.path]) && (
                 <p className="text-sm text-destructive">This folder is gone or is no longer a git repository.</p>
               )}
+              {actions.loadError && (
+                <p className="text-sm text-destructive">Actions are unavailable: {actions.loadError}</p>
+              )}
               <div className="my-4">
                 <ActionPanel
                   repoName={current.name}
                   running={running}
-                  disabled={isMissing(statuses[current.path])}
+                  disabled={!actions.ready || isMissing(statuses[current.path])}
                   confirmingPush={confirmingPush}
                   onConfirmingPush={setConfirmingPush}
                   commandFor={actions.commandFor}

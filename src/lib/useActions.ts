@@ -21,7 +21,8 @@ const FETCH_ALL_LIMIT = 4;
  * so its Repo Status can be re-read.
  */
 export function useActions(onDone: (path: string) => void) {
-  const [commands, setCommands] = useState<Partial<Record<Action, string>>>({});
+  /** Each Action's Command Preview, from the back end; null until loaded. */
+  const [commands, setCommands] = useState<Record<Action, string> | null>(null);
   const [busy, setBusy] = useState<Record<string, Action>>({});
   const [log, setLog] = useState<LogEntry[]>([]);
   const [fetchingAll, setFetchingAll] = useState(false);
@@ -29,17 +30,19 @@ export function useActions(onDone: (path: string) => void) {
   const fetchAllRunning = useRef(false);
   /** Mirrors `busy` synchronously, so two quick clicks can't both start. */
   const running = useRef(new Set<string>());
+  const [loadError, setLoadError] = useState<string | null>(null);
   const nextId = useRef(0);
 
   useEffect(() => {
-    actionCommands().then(setCommands, () => {});
+    actionCommands().then(setCommands, (e) => setLoadError(errorMessage(e)));
   }, []);
 
-  const commandFor = useCallback((action: Action) => commands[action] ?? `git ${action}`, [commands]);
+  /** The exact command an Action runs. Actions stay disabled until these load, so it is never a guess. */
+  const commandFor = useCallback((action: Action) => commands?.[action] ?? "", [commands]);
 
   const run = useCallback(
     async (repo: Repo, action: Action, userTriggered: boolean) => {
-      if (running.current.has(repo.path)) return;
+      if (!commands || running.current.has(repo.path)) return;
       running.current.add(repo.path);
       setBusy((b) => ({ ...b, [repo.path]: action }));
       const id = nextId.current++;
@@ -47,7 +50,7 @@ export function useActions(onDone: (path: string) => void) {
         setLog((entries) => entries.map((e) => (e.id === id ? { ...e, ...change } : e)));
       setLog((entries) => [
         ...entries,
-        { id, repo: repo.name, command: commandFor(action), state: "running", output: "", explanation: null },
+        { id, repo: repo.name, command: commands[action], state: "running", output: "", explanation: null },
       ]);
       try {
         const result = await runAction(repo.path, action, userTriggered);
@@ -65,7 +68,7 @@ export function useActions(onDone: (path: string) => void) {
         onDone(repo.path);
       }
     },
-    [commandFor, onDone],
+    [commands, onDone],
   );
 
   /**
@@ -91,5 +94,5 @@ export function useActions(onDone: (path: string) => void) {
     [run],
   );
 
-  return { commandFor, busy, log, run, fetchAll, fetchingAll };
+  return { ready: commands !== null, loadError, commandFor, busy, log, run, fetchAll, fetchingAll };
 }

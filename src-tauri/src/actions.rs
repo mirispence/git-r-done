@@ -51,20 +51,33 @@ pub fn run(root: &Path, action: Action) -> Result<ActionRun, StatusError> {
     if !is_repo_root(root) {
         return Err(StatusError::Missing { path: root.display().to_string() });
     }
+    let fetched_before = fetch_time(root);
     let (ok, output) = git::run_combined(root, action.args()).map_err(git::GitError::from)?;
-    let explanation = if ok { None } else { explain(root, action) };
+    let fetched = fetch_time(root).is_some_and(|after| Some(after) != fetched_before);
+    let explanation = if ok || action != Action::Pull || !fetched { None } else { explain_pull(root) };
     Ok(ActionRun { command: action.command_line(), ok, output, explanation })
 }
 
-/// A plain-language reason for a failed Action, where there is one. Pull's
-/// divergence is read from the Repo Status rather than git's message, which
-/// is translated in other locales.
-fn explain(root: &Path, action: Action) -> Option<String> {
+/// When the Repo last fetched successfully. Every fetch, including the one
+/// inside a Pull, rewrites `FETCH_HEAD`; a failed one leaves it empty.
+fn fetch_time(root: &Path) -> Option<std::time::SystemTime> {
+    let file = git::run(root, &["rev-parse", "--git-path", "FETCH_HEAD"]).ok()?;
+    let meta = std::fs::metadata(root.join(file.trim())).ok()?;
+    if meta.len() == 0 {
+        return None;
+    }
+    meta.modified().ok()
+}
+
+/// Why a Pull whose fetch succeeded still failed, if the branches diverged.
+/// Read from the Repo Status, not git's message, which other locales translate.
+fn explain_pull(root: &Path) -> Option<String> {
     let upstream = read_status(root).ok()?.upstream?;
     let diverged = upstream.ahead > 0 && upstream.behind > 0;
-    (action == Action::Pull && diverged).then(|| {
+    diverged.then(|| {
         format!(
-            "Pull stopped: this branch and its remote have diverged ({} local and {} remote commits the other              lacks), so it can't fast-forward. Nothing was changed. Merge or rebase by hand to combine them.",
+            "Pull stopped: this branch and its remote have diverged ({} local and {} remote commits the \
+             other lacks), so it can't fast-forward. Nothing was changed. Merge or rebase by hand to combine them.",
             upstream.ahead, upstream.behind
         )
     })
@@ -165,8 +178,24 @@ mod tests {
         let run = run(&r.mine, Action::Pull).unwrap();
 
         assert!(!run.ok);
-        assert!(run.explanation.as_deref().unwrap().contains("diverged"), "{run:?}");
+        let explanation = run.explanation.as_deref().unwrap();
+        assert!(explanation.contains("diverged") && !explanation.contains("  "), "{explanation}");
         assert_eq!(head(&r.mine), before, "nothing was merged");
+    }
+
+    #[test]
+    fn a_pull_that_cannot_reach_the_remote_is_not_blamed_on_divergence() {
+        let r = remote();
+        commit(&r.theirs, "theirs");
+        git(&r.theirs, &["push"]);
+        commit(&r.mine, "mine");
+        git(&r.mine, &["fetch"]);
+        std::fs::rename(&r.bare, r.bare.with_extension("moved")).unwrap();
+
+        let run = run(&r.mine, Action::Pull).unwrap();
+
+        assert!(!run.ok);
+        assert_eq!(run.explanation, None, "{}", run.output);
     }
 
     #[test]
