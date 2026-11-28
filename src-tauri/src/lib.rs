@@ -1,6 +1,7 @@
 //! git-r-done back end. Rust owns all system access; the webview reaches the
 //! system only through the commands registered here (ADR 0001).
 
+pub mod actions;
 pub mod commands;
 pub mod git;
 pub mod repo_list;
@@ -23,6 +24,7 @@ pub fn run() {
         .setup(|app| {
             let list = repo_list::RepoList::load_or_reset(&state_file(app)?)?;
             app.manage::<commands::AppRepoList>(Mutex::new(list));
+            app.manage::<commands::BusyRepos>(Mutex::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -35,6 +37,8 @@ pub fn run() {
             commands::unexclude_repo,
             commands::remove_scan_root,
             commands::repo_status,
+            commands::action_commands,
+            commands::run_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running git-r-done");

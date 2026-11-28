@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { FolderPlus, FolderSearch, GitBranch, ListX, RefreshCw, ScanSearch, Settings as SettingsIcon } from "lucide-react";
+import {
+  CloudDownload,
+  FolderPlus,
+  FolderSearch,
+  GitBranch,
+  ListX,
+  RefreshCw,
+  ScanSearch,
+  Settings as SettingsIcon,
+} from "lucide-react";
 
+import { ActionLog } from "@/components/ActionLog";
+import { ActionPanel } from "@/components/ActionPanel";
 import { Button } from "@/components/ui/button";
 import { RepoList } from "@/components/RepoList";
 import { SettingsView } from "@/components/SettingsView";
@@ -16,9 +27,11 @@ import {
   removeScanRoot,
   rescan,
   unexcludeRepo,
+  type Action,
   type Repo,
   type Settings,
 } from "@/lib/api";
+import { useActions } from "@/lib/useActions";
 import { isMissing, useRepoStatuses } from "@/lib/useRepoStatuses";
 import { cn } from "@/lib/utils";
 
@@ -28,7 +41,11 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const statuses = useRepoStatuses(repos);
+  const { statuses, refreshStatus } = useRepoStatuses(repos);
+  const actions = useActions(refreshStatus);
+  /** The Action under the pointer or focus, for the Command Preview. */
+  const [hovered, setHovered] = useState<Action | null>(null);
+  const [confirmingPush, setConfirmingPush] = useState(false);
 
   /** Runs `work`, showing anything it throws in the alert. */
   async function run(work: () => Promise<void>) {
@@ -127,9 +144,18 @@ export default function App() {
   function select(path: string) {
     setSelected(path);
     setShowSettings(false);
+    setConfirmingPush(false);
+    setHovered(null);
+  }
+
+  /** Fetches every Repo that isn't Missing; Last Used is left alone. */
+  function onFetchAll() {
+    actions.fetchAll(repos.filter((r) => !isMissing(statuses[r.path])));
   }
 
   const current = repos.find((r) => r.path === selected);
+  const running = current && actions.busy[current.path];
+  const previewed = current && !showSettings ? (confirmingPush ? "push" : (hovered ?? running)) : undefined;
 
   return (
     <div className="flex h-full">
@@ -137,6 +163,14 @@ export default function App() {
         <div className="flex items-center justify-between py-1 pr-1.5 pl-3">
           <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Repos</span>
           <span className="flex items-center">
+            <IconButton
+              label="Fetch all"
+              title="Fetch every Repo"
+              onClick={onFetchAll}
+              disabled={!actions.ready || actions.fetchingAll}
+            >
+              <CloudDownload />
+            </IconButton>
             <IconButton label="Refresh status" onClick={refresh}>
               <RefreshCw />
             </IconButton>
@@ -165,32 +199,64 @@ export default function App() {
         )}
         <RepoList repos={repos} statuses={statuses} selected={selected} onSelect={select} />
       </aside>
-      <main
-        className={cn(
-          "flex flex-1 flex-col items-center gap-2 overflow-y-auto p-6 text-muted-foreground",
-          // Settings can outgrow the window; centring would push its top out of scroll reach.
-          showSettings ? "justify-start" : "justify-center",
-        )}
-      >
-        {showSettings ? (
-          <SettingsView settings={settings} onRemoveScanRoot={onRemoveScanRoot} onUnexclude={onUnexclude} />
-        ) : current ? (
-          <>
-            <GitBranch className="size-6" />
-            <p className="font-medium text-foreground">{current.name}</p>
-            <p className="font-mono text-xs">{current.path}</p>
-            {isMissing(statuses[current.path]) && (
-              <p className="text-sm text-destructive">This folder is gone or is no longer a git repository.</p>
-            )}
-            <Button variant="outline" size="sm" className="mt-2" onClick={() => onRemove(current.path)}>
-              <ListX />
-              Remove from list
-            </Button>
-          </>
-        ) : (
-          <p>{repos.length ? "Select a Repo." : "Add a Repo or a Scan Root to get started."}</p>
-        )}
-      </main>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <main
+          className={cn(
+            "flex flex-1 flex-col items-center gap-2 overflow-y-auto p-6 text-muted-foreground",
+            // Settings can outgrow the window; centring would push its top out of scroll reach.
+            showSettings ? "justify-start" : "justify-center",
+          )}
+        >
+          {showSettings ? (
+            <SettingsView settings={settings} onRemoveScanRoot={onRemoveScanRoot} onUnexclude={onUnexclude} />
+          ) : current ? (
+            <>
+              <GitBranch className="size-6" />
+              <p className="font-medium text-foreground">{current.name}</p>
+              <p className="font-mono text-xs">{current.path}</p>
+              {isMissing(statuses[current.path]) && (
+                <p className="text-sm text-destructive">This folder is gone or is no longer a git repository.</p>
+              )}
+              {actions.loadError && (
+                <p className="text-sm text-destructive">Actions are unavailable: {actions.loadError}</p>
+              )}
+              <div className="my-4">
+                <ActionPanel
+                  repoName={current.name}
+                  running={running}
+                  disabled={!actions.ready || isMissing(statuses[current.path])}
+                  confirmingPush={confirmingPush}
+                  onConfirmingPush={setConfirmingPush}
+                  commandFor={actions.commandFor}
+                  onPreview={setHovered}
+                  onRun={(action) => {
+                  // The clicked button is disabled now, so it won't report leaving.
+                  setHovered(null);
+                  actions.run(current, action, true);
+                }}
+                />
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => onRemove(current.path)}>
+                <ListX />
+                Remove from list
+              </Button>
+            </>
+          ) : (
+            <p>{repos.length ? "Select a Repo." : "Add a Repo or a Scan Root to get started."}</p>
+          )}
+        </main>
+        <ActionLog entries={actions.log} />
+        <footer
+          aria-label="Command Preview"
+          className="border-t border-border bg-sidebar px-3 py-1.5 font-mono text-xs text-muted-foreground"
+        >
+          {previewed ? (
+            <span className="text-foreground">$ {actions.commandFor(previewed)}</span>
+          ) : (
+            <span>{current && !showSettings ? "Point at an Action to see its command." : " "}</span>
+          )}
+        </footer>
+      </div>
     </div>
   );
 }
@@ -199,17 +265,19 @@ type IconButtonProps = {
   label: string;
   title?: string;
   pressed?: boolean;
+  disabled?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 };
 
-function IconButton({ label, title, pressed, onClick, children }: IconButtonProps) {
+function IconButton({ label, title, pressed, disabled, onClick, children }: IconButtonProps) {
   return (
     <Button
       variant="ghost"
       size="icon"
       className="size-8"
       onClick={onClick}
+      disabled={disabled}
       title={title ?? label}
       aria-label={label}
       aria-pressed={pressed}

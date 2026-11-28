@@ -8,11 +8,16 @@ use crate::scan::is_repo_root;
 
 /// A Repo as the UI sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Repo {
     /// The Repo's root folder.
     pub path: String,
     /// The root folder's name.
     pub name: String,
+    /// Last Used, in milliseconds since the Unix epoch; `None` until the user
+    /// first runs an Action on it.
+    #[serde(default)]
+    pub last_used: Option<u64>,
 }
 
 /// What the Settings view shows.
@@ -182,6 +187,19 @@ impl RepoList {
         })
     }
 
+    /// Records that the user ran an Action on the Repo at `path` at `when`
+    /// (milliseconds since the Unix epoch). A Repo no longer listed is ignored.
+    pub fn touch(&mut self, path: &str, when: u64) -> Result<(), StateError> {
+        if !self.state.repos.iter().any(|r| same_path(&r.path, path)) {
+            return Ok(());
+        }
+        self.change(|state| {
+            for repo in state.repos.iter_mut().filter(|r| same_path(&r.path, path)) {
+                repo.last_used = Some(when);
+            }
+        })
+    }
+
     /// Lets rescans find an Excluded Repo again.
     pub fn unexclude(&mut self, path: &str) -> Result<(), StateError> {
         self.change(|state| state.excluded.retain(|e| !same_path(e, path)))
@@ -234,6 +252,7 @@ fn repo_at(root: &Path) -> Repo {
     Repo {
         name: root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         path: display(root),
+        last_used: None,
     }
 }
 

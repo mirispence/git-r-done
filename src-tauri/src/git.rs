@@ -26,6 +26,15 @@ fn command(dir: &Path, args: &[&str]) -> Command {
     cmd
 }
 
+/// Runs git in `dir` for an Action: whether it succeeded, and its stdout and
+/// stderr together (git reports progress and most failures on stderr).
+pub fn run_combined(dir: &Path, args: &[&str]) -> std::io::Result<(bool, String)> {
+    let out = command(dir, args).output()?;
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    Ok((out.status.success(), text.trim_end().to_string()))
+}
+
 /// Runs git in `dir` and returns its stdout.
 pub fn run(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     let out = command(dir, args).output()?;

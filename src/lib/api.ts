@@ -7,6 +7,8 @@ export type Repo = {
   path: string;
   /** The root folder's name. */
   name: string;
+  /** Last Used, in milliseconds since the Unix epoch; null if never. */
+  lastUsed?: number | null;
 };
 
 /** How a command error reaches the UI. */
@@ -68,6 +70,33 @@ export type RepoStatus = {
 /** Reads a Repo's Repo Status from local git (never the remote). Rejects with kind "missing" for a Missing Repo. */
 export function repoStatus(path: string): Promise<RepoStatus> {
   return invoke<RepoStatus>("repo_status", { path });
+}
+
+export type Action = "fetch" | "pull" | "push";
+
+/** What running an Action produced, for the log. */
+export type ActionRun = {
+  /** The command line that ran. */
+  command: string;
+  ok: boolean;
+  /** git's stdout and stderr together. */
+  output: string;
+  /** A plain-language reason for a failure the user can act on. */
+  explanation: string | null;
+};
+
+/** The Command Preview for every Action. */
+export function actionCommands(): Promise<Record<Action, string>> {
+  return invoke<Record<Action, string>>("action_commands");
+}
+
+/**
+ * Runs an Action on a Repo. Only a user-triggered Action updates Last Used.
+ * Rejects with kind "busy" while the Repo is running another Action, and
+ * "missing" for a Missing Repo; a git failure resolves with ok false.
+ */
+export function runAction(path: string, action: Action, userTriggered: boolean): Promise<ActionRun> {
+  return invoke<ActionRun>("run_action", { path, action, userTriggered });
 }
 
 /** Opens the folder picker; null when cancelled. */
