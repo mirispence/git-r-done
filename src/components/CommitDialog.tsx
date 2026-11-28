@@ -35,7 +35,15 @@ export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, on
 
   const isTicked = (file: ChangedFile) => tickedAtFirst(file) !== flipped.has(file.path);
   const ticked = files.filter(isTicked);
-  const ready = ticked.length > 0 && message.trim() !== "";
+  /**
+   * A ticked rename whose old path now holds a new, unticked file. Committing
+   * the rename names the old path, and git would take the new file with it.
+   */
+  const clash = ticked.find((f) => {
+    const reused = f.origPath ? files.find((other) => other.path === f.origPath) : undefined;
+    return reused && !isTicked(reused);
+  });
+  const ready = ticked.length > 0 && message.trim() !== "" && !clash;
   const untracked = ticked.filter((f) => f.change === "untracked").map((f) => f.path);
   const commit: FileAction | null = ready ? { kind: "commit", paths: pathsOf(ticked), untracked, message } : null;
   const draftKey = commit && JSON.stringify(commit);
@@ -96,6 +104,12 @@ export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, on
             </li>
           ))}
         </ul>
+        {clash && (
+          <p className="text-xs text-destructive">
+            {clash.path} was renamed from {clash.origPath}, and the new {clash.origPath} is left out. Committing the
+            rename would take it too: tick both, or neither.
+          </p>
+        )}
         <label htmlFor={messageId} className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           Commit Message
         </label>

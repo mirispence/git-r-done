@@ -211,6 +211,36 @@ describe("Commit dialog", () => {
     );
   });
 
+  it("cancels an unanswered Push confirmation, so typing y in the message never pushes", async () => {
+    await openAlpha();
+    await userEvent.click(await screen.findByRole("button", { name: "Push" }));
+    expect(screen.getByRole("alertdialog", { name: "Confirm Push" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Commit…" }));
+    const dialog = screen.getByRole("dialog", { name: "Commit" });
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Commit Message" }), "yes");
+
+    expect(screen.queryByRole("alertdialog", { name: "Confirm Push" })).not.toBeInTheDocument();
+    expect(callArgs("run_action")).toEqual([]);
+    expect(within(dialog).getByRole("textbox", { name: "Commit Message" })).toHaveValue("yes");
+  });
+
+  it("won't commit a rename while a new file at its old path is left out", async () => {
+    const renamed = { ...changed("b.txt", "renamed", true), origPath: "a.txt" };
+    await openAlpha([renamed, changed("a.txt", "untracked")]);
+    await userEvent.click(await screen.findByRole("button", { name: "Commit…" }));
+    const dialog = screen.getByRole("dialog", { name: "Commit" });
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Commit Message" }), "Move");
+
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: "a.txt" }));
+
+    expect(within(dialog).getByRole("button", { name: "Commit" })).toBeDisabled();
+    expect(dialog).toHaveTextContent(/b\.txt was renamed from a\.txt/);
+
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: "a.txt" }));
+    expect(within(dialog).getByRole("button", { name: "Commit" })).toBeEnabled();
+  });
+
   it("closes on Cancel without committing", async () => {
     const dialog = await openCommitDialog();
 

@@ -293,7 +293,11 @@ export default function App() {
                     disabled={!actions.ready || !!running}
                     onPreview={setHoveredFile}
                     onRun={(action) => actions.runFile(current, action)}
-                    onCommit={() => setCommitting(true)}
+                    onCommit={() => {
+                    // An unanswered Push confirmation would otherwise still take y/n from the Commit Message.
+                    setConfirmingPush(false);
+                    setCommitting(true);
+                  }}
                   />
                 )}
                 <Button variant="ghost" size="sm" onClick={() => onRemove(current.path)}>
