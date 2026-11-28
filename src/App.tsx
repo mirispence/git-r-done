@@ -20,6 +20,7 @@ import {
   type Settings,
 } from "@/lib/api";
 import { isMissing, useRepoStatuses } from "@/lib/useRepoStatuses";
+import { cn } from "@/lib/utils";
 
 export default function App() {
   const [repos, setRepos] = useState<Repo[]>([]);
@@ -164,7 +165,13 @@ export default function App() {
         )}
         <RepoList repos={repos} statuses={statuses} selected={selected} onSelect={select} />
       </aside>
-      <main className="flex flex-1 flex-col items-center justify-center gap-2 overflow-y-auto p-6 text-muted-foreground">
+      <main
+        className={cn(
+          "flex flex-1 flex-col items-center gap-2 overflow-y-auto p-6 text-muted-foreground",
+          // Settings can outgrow the window; centring would push its top out of scroll reach.
+          showSettings ? "justify-start" : "justify-center",
+        )}
+      >
         {showSettings ? (
           <SettingsView settings={settings} onRemoveScanRoot={onRemoveScanRoot} onUnexclude={onUnexclude} />
         ) : current ? (
