@@ -27,6 +27,12 @@ pub enum StateError {
     Parse { path: String, source: serde_json::Error },
 }
 
+impl StateError {
+    fn io(file: &Path) -> impl FnOnce(std::io::Error) -> Self + '_ {
+        move |source| Self::Io { path: display(file), source }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum AddRepoError {
     #[error("{path} is not the root folder of a git repository")]
@@ -47,7 +53,7 @@ impl RepoList {
         let state = match std::fs::read_to_string(file) {
             Ok(text) => serde_json::from_str(&text).map_err(|source| StateError::Parse { path: display(file), source })?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => State::default(),
-            Err(source) => return Err(StateError::Io { path: display(file), source }),
+            Err(e) => return Err(StateError::io(file)(e)),
         };
         Ok(Self { file: file.to_path_buf(), state })
     }
@@ -60,7 +66,7 @@ impl RepoList {
             Err(StateError::Parse { .. }) => {
                 let mut bad = file.as_os_str().to_owned();
                 bad.push(".bad");
-                std::fs::rename(file, &bad).map_err(|source| StateError::Io { path: display(file), source })?;
+                std::fs::rename(file, &bad).map_err(StateError::io(file))?;
                 Ok(Self { file: file.to_path_buf(), state: State::default() })
             }
             other => other,
@@ -87,22 +93,25 @@ impl RepoList {
             path,
         };
         self.state.repos.push(repo.clone());
-        self.save()?;
+        if let Err(e) = self.save() {
+            // Keep memory matching the file, so a retry saves again.
+            self.state.repos.pop();
+            return Err(e.into());
+        }
         Ok(repo)
     }
 
     fn save(&self) -> Result<(), StateError> {
-        let io = |source| StateError::Io { path: display(&self.file), source };
         if let Some(parent) = self.file.parent() {
-            std::fs::create_dir_all(parent).map_err(io)?;
+            std::fs::create_dir_all(parent).map_err(StateError::io(&self.file))?;
         }
         // Write beside the file then rename over it, so a crash mid-write can't
         // leave a half-written list.
         let text = serde_json::to_string_pretty(&self.state).expect("state serialises");
         let mut temp = self.file.as_os_str().to_owned();
         temp.push(".tmp");
-        std::fs::write(&temp, text).map_err(io)?;
-        std::fs::rename(&temp, &self.file).map_err(io)
+        std::fs::write(&temp, text).map_err(StateError::io(&self.file))?;
+        std::fs::rename(&temp, &self.file).map_err(StateError::io(&self.file))
     }
 }
 
@@ -177,6 +186,20 @@ mod tests {
         assert!(list.repos().is_empty());
         let kept = std::fs::read_to_string(dir.path().join("state.json.bad")).unwrap();
         assert_eq!(kept, "{ not json");
+    }
+
+    #[test]
+    fn a_repo_that_could_not_be_saved_is_not_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "").unwrap();
+        let state = blocker.join("state.json"); // its parent is a file, so saving fails
+        let root = repo_root(dir.path(), "alpha");
+
+        let mut list = RepoList::load(&state).unwrap();
+        assert!(matches!(list.add(&root), Err(AddRepoError::State(_))));
+        assert!(list.repos().is_empty());
+        assert!(list.add(&root).is_err(), "a retry must try to save again");
     }
 
     #[test]

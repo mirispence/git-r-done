@@ -3,13 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, vi } from "vitest";
 
 import App from "./App";
+import type { Repo } from "./lib/api";
 
 const invoke = vi.fn();
 const open = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: (...args: unknown[]) => open(...args) }));
-
-type Repo = { path: string; name: string };
 
 /** A fake back end holding a Repo List; `add_repo` rejects paths in `notRepos`. */
 function backend(repos: Repo[], notRepos: string[] = []) {

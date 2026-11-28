@@ -2,9 +2,8 @@
 @import "tw-animate-css";
 
 /*
- * Light/dark follows the window theme. Rust sets the Tauri window theme
- * (`set_theme(None)` follows the OS; a Settings override sets light or dark),
- * and the webview reports it through `prefers-color-scheme`.
+ * Light/dark follows the Windows setting, which the webview reports through
+ * `prefers-color-scheme`.
  */
 @custom-variant dark (@media (prefers-color-scheme: dark));
 
@@ -36,7 +35,7 @@
   --sidebar-accent: oklch(0.945 0.002 286.32);
   --sidebar-border: oklch(0.92 0.004 286.32);
 
-  /* Terracotta accent: pins, badges, primary emphasis (spec §8.4) */
+  /* Terracotta accent for emphasis, matching the app icon. */
   --brand: #d97757;
   --brand-foreground: #ffffff;
   --brand-soft: #fbeee8;
