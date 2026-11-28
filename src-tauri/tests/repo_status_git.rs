@@ -47,3 +47,13 @@ fn a_folder_that_is_not_a_repo_is_an_error() {
     let err = read_status(dir.path()).unwrap_err();
     assert!(err.to_string().to_lowercase().contains("not a git repository"), "{err}");
 }
+
+#[test]
+fn untracked_files_count_even_when_config_hides_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = repo_with_upstream(dir.path());
+    git(&repo, &["config", "status.showUntrackedFiles", "no"]);
+    std::fs::write(repo.join("new.txt"), "new").unwrap();
+
+    assert!(read_status(&repo).unwrap().dirty);
+}

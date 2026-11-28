@@ -1,31 +1,20 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 
 import App from "./App";
-import { backend as fakeBackend, invoke, open } from "./test/tauri";
-
-/** The names shown in the Repo List. */
-async function listedNames() {
-  const list = await screen.findByRole("list", { name: "Repo List" });
-  return within(list)
-    .queryAllByRole("listitem")
-    .map((row) => row.querySelector("[data-slot=repo-name]")?.textContent);
-}
-
-function backend(repos: { path: string; name: string }[], notRepos: string[] = []) {
-  fakeBackend({ repos, notRepos });
-}
+import { listedNames } from "./test/repoList";
+import { backend, invoke, open } from "./test/tauri";
 
 describe("Repo List", () => {
   it("shows the saved Repos at startup", async () => {
-    backend([{ path: "E:\\code\\alpha", name: "alpha" }]);
+    backend({ repos: [{ path: "E:\\code\\alpha", name: "alpha" }] });
     render(<App />);
     await vi.waitFor(async () => expect(await listedNames()).toEqual(["alpha"]));
   });
 
   it("adds a picked repo folder to the list", async () => {
-    backend([]);
+    backend({ repos: [] });
     open.mockResolvedValue("E:\\code\\beta");
     render(<App />);
 
@@ -36,7 +25,7 @@ describe("Repo List", () => {
   });
 
   it("explains why a folder that is not a repo root was not added", async () => {
-    backend([], ["E:\\code\\plain"]);
+    backend({ repos: [], notRepos: ["E:\\code\\plain"] });
     open.mockResolvedValue("E:\\code\\plain");
     render(<App />);
 
@@ -47,7 +36,7 @@ describe("Repo List", () => {
   });
 
   it("does nothing when the folder picker is cancelled", async () => {
-    backend([]);
+    backend({ repos: [] });
     open.mockResolvedValue(null);
     render(<App />);
 
@@ -57,7 +46,7 @@ describe("Repo List", () => {
   });
 
   it("lists a Repo added twice only once", async () => {
-    backend([{ path: "E:\\code\\alpha", name: "alpha" }]);
+    backend({ repos: [{ path: "E:\\code\\alpha", name: "alpha" }] });
     open.mockResolvedValue("E:\\code\\alpha");
     render(<App />);
     await vi.waitFor(async () => expect(await listedNames()).toEqual(["alpha"]));

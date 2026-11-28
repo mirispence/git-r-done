@@ -58,8 +58,12 @@ function StatusLine({ entry }: { entry: StatusEntry | undefined }) {
   return (
     <span className="flex w-full items-center gap-2 font-mono text-xs text-muted-foreground">
       <span className="truncate">{head.kind === "branch" ? head.name : `detached @ ${head.commit}`}</span>
-      {upstream && upstream.ahead > 0 && <span aria-label={`${upstream.ahead} ahead`}>↑{upstream.ahead}</span>}
-      {upstream && upstream.behind > 0 && <span aria-label={`${upstream.behind} behind`}>↓{upstream.behind}</span>}
+      {upstream && (
+        <>
+          <span aria-label={`${upstream.ahead} ahead`}>↑{upstream.ahead}</span>
+          <span aria-label={`${upstream.behind} behind`}>↓{upstream.behind}</span>
+        </>
+      )}
     </span>
   );
 }

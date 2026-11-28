@@ -14,7 +14,7 @@ pub enum GitError {
 }
 
 /// A `git` command in `dir`, ready to run.
-pub fn command(dir: &Path, args: &[&str]) -> Command {
+fn command(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1");
     #[cfg(windows)]

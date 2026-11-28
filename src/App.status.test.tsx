@@ -3,18 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 
 import App from "./App";
-import { backend, calls, focusWindow } from "./test/tauri";
+import { row } from "./test/repoList";
+import { backend, calls, focusWindow, open } from "./test/tauri";
 
 const ALPHA = { path: "E:\\code\\alpha", name: "alpha" };
 const BETA = { path: "E:\\code\\beta", name: "beta" };
-
-/** The Repo List row for the Repo called `name`. */
-async function row(name: string) {
-  const list = await screen.findByRole("list", { name: "Repo List" });
-  return within(list)
-    .getAllByRole("listitem")
-    .find((li) => li.querySelector("[data-slot=repo-name]")?.textContent === name)!;
-}
 
 describe("Repo Status", () => {
   it("shows the branch, an uncommitted-changes dot and ahead/behind counts", async () => {
@@ -39,6 +32,19 @@ describe("Repo Status", () => {
     const alpha = await row("alpha");
     expect(within(alpha).queryByLabelText("Uncommitted changes")).not.toBeInTheDocument();
     expect(alpha).not.toHaveTextContent(/↑|↓/);
+  });
+
+  it("shows zero counts for a Repo in sync with its upstream", async () => {
+    backend({
+      repos: [ALPHA],
+      statuses: { [ALPHA.path]: { head: { kind: "branch", name: "main" }, dirty: false, upstream: { ahead: 0, behind: 0 } } },
+    });
+    render(<App />);
+
+    await vi.waitFor(async () => expect(await row("alpha")).toHaveTextContent("main"));
+    const alpha = await row("alpha");
+    expect(within(alpha).getByLabelText("0 ahead")).toHaveTextContent("↑0");
+    expect(within(alpha).getByLabelText("0 behind")).toHaveTextContent("↓0");
   });
 
   it("marks a detached HEAD with its commit", async () => {
@@ -84,14 +90,12 @@ describe("Repo Status", () => {
   });
 
   it("reads the status of a newly added Repo", async () => {
-    const repos = backend({ repos: [] });
-    render(<App />);
-    const { open } = await import("./test/tauri");
+    backend({ repos: [] });
     open.mockResolvedValue(BETA.path);
+    render(<App />);
 
     await userEvent.click(await screen.findByRole("button", { name: /add repo/i }));
 
     await vi.waitFor(async () => expect(await row("beta")).toHaveTextContent("main"));
-    expect(repos).toHaveLength(1);
   });
 });

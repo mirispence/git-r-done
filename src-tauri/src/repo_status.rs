@@ -36,7 +36,7 @@ pub struct Upstream {
 /// Reads the Repo Status of the Repo at `root`. `--no-optional-locks` keeps a
 /// background refresh from taking index locks the user's own git might need.
 pub fn read_status(root: &Path) -> Result<RepoStatus, GitError> {
-    let output = git::run(root, &["--no-optional-locks", "status", "--porcelain=v2", "--branch"])?;
+    let output = git::run(root, &["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=normal"])?;
     Ok(parse_status(&output))
 }
 
