@@ -50,7 +50,9 @@ pub enum FileAction {
     /// Finishes the Unfinished Merge of this kind: stages `stage` (the files
     /// with changes not yet staged), then commits everything staged with this
     /// Commit Message. git commits every file during one, never just some.
-    Finish { merge: MergeKind, stage: Vec<String>, message: String },
+    /// `queued` (as the Unfinished Merge says) then carries on with the
+    /// commits queued after this one.
+    Finish { merge: MergeKind, stage: Vec<String>, message: String, queued: bool },
     /// Abandons the Unfinished Merge of this kind, putting the branch back.
     Abort { merge: MergeKind },
 }
@@ -77,14 +79,6 @@ impl FileAction {
         Ok(())
     }
 
-    /// The Unfinished Merge this Action acts on, if it acts on one.
-    fn merge(&self) -> Option<MergeKind> {
-        match self {
-            FileAction::Finish { merge, .. } | FileAction::Abort { merge } => Some(*merge),
-            _ => None,
-        }
-    }
-
     /// The git arguments of each step, run in order. Paths are taken
     /// literally (`--literal-pathspecs`), so `[id].tsx` is just a file name.
     fn steps(&self) -> Vec<Vec<String>> {
@@ -106,9 +100,16 @@ impl FileAction {
                 if untracked.is_empty() { vec![commit] } else { vec![step(&["add"], &[], untracked), commit] }
             }
             // Naming no files commits all that is staged, as git requires here.
-            FileAction::Finish { stage, message, .. } => {
-                let commit = vec!["commit".into(), "-m".into(), message.clone()];
-                if stage.is_empty() { vec![commit] } else { vec![step(&["add", "-A"], &[], stage), commit] }
+            FileAction::Finish { merge, stage, message, queued } => {
+                let mut steps = Vec::new();
+                if !stage.is_empty() {
+                    steps.push(step(&["add", "-A"], &[], stage));
+                }
+                steps.push(vec!["commit".into(), "-m".into(), message.clone()]);
+                if *queued {
+                    steps.push(vec![merge.name().into(), "--continue".into()]);
+                }
+                steps
             }
             FileAction::Abort { merge } => vec![vec![merge.name().into(), "--abort".into()]],
         }
@@ -126,32 +127,34 @@ pub fn run_file_action(root: &Path, action: &FileAction) -> Result<Vec<ActionRun
     if !is_repo_root(root) {
         return Err(StatusError::Missing { path: root.display().to_string() });
     }
-    if let FileAction::Commit { .. } = action
-        && let Some(unfinished) = unfinished_merge(root)?
-    {
-        let name = unfinished.kind.name();
-        return Err(StatusError::Refused {
-            reason: format!(
-                "A {name} is in progress, and git can't commit just some files during one.                  Nothing was changed. Commit again to finish the {name} with every changed file."
-            ),
-        });
-    }
-    if let Some(merge) = action.merge() {
-        let name = merge.name();
-        if unfinished_merge(root)?.map(|u| u.kind) != Some(merge) {
-            return Err(StatusError::Refused { reason: format!("No {name} is in progress. Nothing was changed.") });
+    let refuse = |reason: String| Err(StatusError::Refused { reason });
+    let unfinished = unfinished_merge(root)?;
+    match (action, &unfinished) {
+        (FileAction::Commit { .. }, Some(u)) => {
+            let name = u.kind.name();
+            return refuse(format!(
+                "A {name} is in progress, and git can't commit just some files during one. \
+                 Nothing was changed. Commit again to finish the {name} with every changed file."
+            ));
         }
-        // Staging a conflicted file would mark it resolved, conflict markers and all.
-        if let FileAction::Finish { .. } = action
-            && let Some(file) = list_changes(root)?.into_iter().find(|f| f.change == Change::Conflicted)
-        {
-            return Err(StatusError::Refused {
-                reason: format!(
-                    "{} is still conflicted. Nothing was changed. Resolve the conflict and stage the file,                      then commit to finish the {name}.",
+        (FileAction::Finish { merge, .. } | FileAction::Abort { merge }, u) if u.as_ref().map(|u| u.kind) != Some(*merge) => {
+            return refuse(format!("No {} is in progress. Nothing was changed.", merge.name()));
+        }
+        (FileAction::Finish { merge, queued, .. }, Some(u)) => {
+            let name = merge.name();
+            if *queued != u.queued {
+                return refuse(format!("The {name} has changed since it was read. Nothing was changed. Try again."));
+            }
+            // Staging a conflicted file would mark it resolved, conflict markers and all.
+            if let Some(file) = list_changes(root)?.into_iter().find(|f| f.change == Change::Conflicted) {
+                return refuse(format!(
+                    "{} is still conflicted. Nothing was changed. Resolve the conflict and stage the file, \
+                     then commit to finish the {name}.",
                     file.path
-                ),
-            });
+                ));
+            }
         }
+        _ => {}
     }
     let mut runs = Vec::new();
     for args in action.steps() {
@@ -200,8 +203,11 @@ impl MergeKind {
 #[serde(rename_all = "camelCase")]
 pub struct UnfinishedMerge {
     pub kind: MergeKind,
-    /// The Commit Message git prepared (`MERGE_MSG`), without its comment lines.
+    /// The Commit Message git prepared (`MERGE_MSG`), without its closing comment block.
     pub message: String,
+    /// Whether more commits are queued after this one: a cherry-pick or revert
+    /// of several commits, which finishing carries on with.
+    pub queued: bool,
 }
 
 /// The Repo's Unfinished Merge, if any. Reads local git only.
@@ -210,19 +216,42 @@ pub fn unfinished_merge(root: &Path) -> Result<Option<UnfinishedMerge>, StatusEr
         return Err(StatusError::Missing { path: root.display().to_string() });
     }
     const KINDS: [MergeKind; 3] = [MergeKind::Merge, MergeKind::CherryPick, MergeKind::Revert];
-    let mut args = vec!["rev-parse"];
-    for name in KINDS.iter().map(|k| k.head()).chain(["MERGE_MSG"]) {
-        args.extend(["--git-path", name]);
+    let mut args = vec!["rev-parse", "--git-path", "MERGE_MSG", "--git-path", "sequencer/todo"];
+    for kind in KINDS {
+        args.extend(["--git-path", kind.head()]);
     }
     let output = git::run(root, &args)?;
-    let files: Vec<_> = output.lines().map(|line| root.join(line)).collect();
-    let Some(kind) = KINDS.into_iter().zip(&files).find(|(_, head)| head.is_file()).map(|(kind, _)| kind) else {
+    let mut files = output.lines().map(|line| root.join(line));
+    let (Some(prepared), Some(todo)) = (files.next(), files.next()) else {
         return Ok(None);
     };
-    let prepared = files.last().and_then(|msg| std::fs::read_to_string(msg).ok()).unwrap_or_default();
-    let message = prepared.lines().filter(|line| !line.starts_with('#')).collect::<Vec<_>>().join("
-");
-    Ok(Some(UnfinishedMerge { kind, message: message.trim().to_string() }))
+    let Some((kind, _)) = KINDS.into_iter().zip(files).find(|(_, head)| head.is_file()) else {
+        return Ok(None);
+    };
+    let prepared = std::fs::read_to_string(prepared).unwrap_or_default();
+    let message = without_closing_comments(&prepared, &comment_prefix(root));
+    // git keeps a to-do list only for a cherry-pick or revert of several commits.
+    let queued = kind != MergeKind::Merge && todo.is_file();
+    Ok(Some(UnfinishedMerge { kind, message, queued }))
+}
+
+/// What starts a comment line in a Commit Message git prepares:
+/// `core.commentString`, else `core.commentChar`, else `#`. (With `auto`,
+/// git picks a character per message, so `#` is a guess.)
+fn comment_prefix(root: &Path) -> String {
+    let setting = |key: &str| git::run(root, &["config", "--get", key]).ok().map(|v| v.trim_end().to_string());
+    match setting("core.commentString").or_else(|| setting("core.commentChar")) {
+        Some(prefix) if !prefix.is_empty() && prefix != "auto" => prefix,
+        _ => "#".into(),
+    }
+}
+
+/// `message` without the comment block git appends (e.g. `# Conflicts:`).
+/// Comment-like lines above the last ordinary line are the user's own text.
+fn without_closing_comments(message: &str, prefix: &str) -> String {
+    let lines: Vec<&str> = message.lines().collect();
+    let kept = lines.iter().rposition(|line| !line.trim().is_empty() && !line.starts_with(prefix)).map_or(0, |i| i + 1);
+    lines[..kept].join("\n").trim().to_string()
 }
 
 /// Lists the changed files of the Repo at `root`, untracked ones included

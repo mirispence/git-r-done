@@ -233,7 +233,7 @@ pub fn file_action_commands(action: FileAction) -> Result<Vec<String>, UiError> 
     Ok(action.command_lines())
 }
 
-/// Runs a file Action (stage, unstage, commit) like `run_action`, always as
+/// Runs a file Action (stage, unstage, commit, finish, abort) like `run_action`, always as
 /// user-triggered. Returns a run per step that ran; a failed step stops the rest.
 #[tauri::command]
 pub async fn run_file_action(

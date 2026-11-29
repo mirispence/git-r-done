@@ -1,7 +1,7 @@
 // Stand-ins for the Tauri APIs (mocked in setup.ts) and a fake back end.
 import { vi } from "vitest";
 
-import { mergeName, type ChangedFile, type FileAction, type Repo, type RepoStatus, type UnfinishedMerge } from "@/lib/api";
+import type { ChangedFile, FileAction, MergeKind, Repo, RepoStatus, UnfinishedMerge } from "@/lib/api";
 
 export const invoke = vi.fn();
 export const open = vi.fn();
@@ -43,6 +43,8 @@ type Backend = {
 /** The fake's Command Preview for each Action. */
 export const FAKE_COMMANDS = { fetch: "git fetch", pull: "git pull --ff-only", push: "git push" };
 
+const GIT_NAMES: Record<MergeKind, string> = { merge: "merge", cherryPick: "cherry-pick", revert: "revert" };
+
 /** The fake's Command Preview for a file Action, one line per step. */
 export function fakeFileCommands(action: FileAction): string[] {
   switch (action.kind) {
@@ -54,12 +56,14 @@ export function fakeFileCommands(action: FileAction): string[] {
       const commit = `git commit -m "${action.message}" -- ${action.paths.join(" ")}`;
       return action.untracked.length ? [`git add -- ${action.untracked.join(" ")}`, commit] : [commit];
     }
-    case "finish": {
-      const commit = `git commit -m "${action.message}"`;
-      return action.stage.length ? [`git add -A -- ${action.stage.join(" ")}`, commit] : [commit];
-    }
+    case "finish":
+      return [
+        ...(action.stage.length ? [`git add -A -- ${action.stage.join(" ")}`] : []),
+        `git commit -m "${action.message}"`,
+        ...(action.queued ? [`git ${GIT_NAMES[action.merge]} --continue`] : []),
+      ];
     case "abort":
-      return [`git ${mergeName(action.merge)} --abort`];
+      return [`git ${GIT_NAMES[action.merge]} --abort`];
   }
 }
 

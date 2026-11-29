@@ -280,11 +280,11 @@ describe("Commit dialog", () => {
 describe("Commit dialog during an Unfinished Merge", () => {
   const MERGE_FILES = [changed("src/edited.ts", "modified", true), changed("notes.md", "untracked")];
 
-  async function openFinishDialog(files = MERGE_FILES, kind: UnfinishedMerge["kind"] = "merge") {
+  async function openFinishDialog(files = MERGE_FILES, kind: UnfinishedMerge["kind"] = "merge", queued = false) {
     backend({
       repos: [ALPHA],
       changes: { [ALPHA.path]: files },
-      unfinished: { [ALPHA.path]: { kind, message: "Merge branch 'side'" } },
+      unfinished: { [ALPHA.path]: { kind, message: "Merge branch 'side'", queued } },
     });
     render(<App />);
     await userEvent.click(within(await row("alpha")).getByRole("button"));
@@ -332,7 +332,7 @@ describe("Commit dialog during an Unfinished Merge", () => {
     expect(callArgs("run_file_action")).toEqual([
       {
         path: ALPHA.path,
-        action: { kind: "finish", merge: "merge", stage: ["notes.md"], message: "Merge branch 'side'" },
+        action: { kind: "finish", merge: "merge", stage: ["notes.md"], message: "Merge branch 'side'", queued: false },
       },
     ]);
     const confirm = await screen.findByRole("alertdialog", { name: "Confirm Push" });
@@ -353,6 +353,16 @@ describe("Commit dialog during an Unfinished Merge", () => {
     const log = screen.getByRole("log", { name: "Action log" });
     await vi.waitFor(() => expect(log).toHaveTextContent(`$ git commit -m "Merge branch 'side'"`));
     expect(log).toHaveTextContent("$ git add -A -- notes.md");
+  });
+
+  it("carries on with the commits queued after this one, saying so", async () => {
+    const dialog = await openFinishDialog(MERGE_FILES, "cherryPick", true);
+
+    expect(dialog).toHaveTextContent(/then carries on with the commits queued after it/i);
+    await vi.waitFor(() => expect(preview()).toHaveTextContent("$ git cherry-pick --continue"));
+
+    await userEvent.click(within(dialog).getByRole("button", { name: /^abort cherry-pick/i }));
+    expect(dialog).toHaveTextContent(/every queued commit/i);
   });
 
   it("aborts only once confirmed", async () => {

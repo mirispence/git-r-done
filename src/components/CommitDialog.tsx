@@ -62,7 +62,9 @@ export function CommitDialog(props: Props) {
   if (unfinished) {
     // A staged rename's old path is gone from the index and the folder, so only new paths are staged.
     const stage = files.filter((f) => f.unstaged).map((f) => f.path);
-    if (hasMessage && !conflicted) commit = { kind: "finish", merge: unfinished.kind, stage, message };
+    if (hasMessage && !conflicted) {
+      commit = { kind: "finish", merge: unfinished.kind, stage, message, queued: unfinished.queued };
+    }
   } else if (ticked.length > 0 && hasMessage && !clash) {
     const untracked = ticked.filter((f) => f.change === "untracked").map((f) => f.path);
     commit = { kind: "commit", paths: pathsOf(ticked), untracked, message };
@@ -89,21 +91,10 @@ export function CommitDialog(props: Props) {
     });
   }
 
-  const pushPreview = {
-    onMouseEnter: () => onPreviewPush(true),
-    onMouseLeave: () => onPreviewPush(false),
-    onFocus: () => onPreviewPush(true),
-    onBlur: () => onPreviewPush(false),
-  };
-
+  const pushPreview = previewWhilePointed(onPreviewPush, true, false);
   const name = unfinished && mergeName(unfinished.kind);
   const abort: FileAction | null = unfinished && { kind: "abort", merge: unfinished.kind };
-  const abortPreview = abort && {
-    onMouseEnter: () => onPreview(abort),
-    onMouseLeave: () => onPreview(null),
-    onFocus: () => onPreview(abort),
-    onBlur: () => onPreview(null),
-  };
+  const abortPreview = previewWhilePointed(onPreview, abort, null);
 
   return (
     <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/70 p-6 backdrop-blur-xs">
@@ -118,7 +109,8 @@ export function CommitDialog(props: Props) {
         </h2>
         {unfinished && (
           <p className="rounded-md bg-accent px-2 py-1.5 text-xs">
-            A {name} is in progress. Committing finishes it, so every changed file is included.
+            A {name} is in progress. Committing finishes it, so every changed file is included
+            {unfinished.queued && `, then carries on with the commits queued after it`}.
           </p>
         )}
         <ul className="min-h-0 flex-1 overflow-y-auto rounded-md border">
@@ -166,7 +158,8 @@ export function CommitDialog(props: Props) {
         {confirmingAbort && abort ? (
           <div role="alertdialog" aria-label="Confirm Abort" className="flex items-center justify-end gap-2">
             <span className="mr-auto text-xs">
-              Abort the {name}? Its changes, and any conflicts you resolved, are thrown away.
+              Abort the {name}? Its changes, and any conflicts you resolved, are thrown away
+              {unfinished?.queued && `, along with every queued commit`}.
             </span>
             <Button
               variant="ghost"
@@ -216,4 +209,14 @@ export function CommitDialog(props: Props) {
       </div>
     </div>
   );
+}
+
+/** Handlers reporting `on` while a button is under the pointer or focus, and `off` once it isn't. */
+function previewWhilePointed<T>(report: (value: T) => void, on: T, off: T) {
+  return {
+    onMouseEnter: () => report(on),
+    onMouseLeave: () => report(off),
+    onFocus: () => report(on),
+    onBlur: () => report(off),
+  };
 }

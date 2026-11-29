@@ -383,7 +383,7 @@ fn a_repo_with_nothing_under_way_has_no_unfinished_merge() {
 }
 
 fn finish(merge: MergeKind, stage: &[&str], message: &str) -> FileAction {
-    FileAction::Finish { merge, stage: paths(stage), message: message.into() }
+    FileAction::Finish { merge, stage: paths(stage), message: message.into(), queued: false }
 }
 
 #[test]
@@ -448,4 +448,77 @@ fn finishing_and_aborting_show_their_exact_command_lines() {
     assert_eq!(FileAction::Abort { merge: MergeKind::CherryPick }.command_lines(), vec!["git cherry-pick --abort"]);
     assert!(finish(MergeKind::Merge, &[], " ").validate().is_err());
     assert!(finish(MergeKind::Merge, &[], "ok").validate().is_ok(), "nothing may be left to stage");
+}
+
+#[test]
+fn a_prepared_message_keeps_lines_that_merely_start_with_a_hash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    git(&dir, &["checkout", "-q", "-b", "side"]);
+    write(&dir, "kept.txt", "side");
+    git(&dir, &["commit", "-q", "-am", "#123 Fix login\n\n# not a comment to git here"]);
+    let side = git(&dir, &["rev-parse", "HEAD"]).trim().to_string();
+    git(&dir, &["checkout", "-q", "main"]);
+    write(&dir, "kept.txt", "main");
+    git(&dir, &["commit", "-q", "-am", "Main change"]);
+    assert!(!git_status(&dir, &["-c", "core.commentChar=;", "cherry-pick", &side]));
+
+    let message = unfinished_merge(&dir).unwrap().unwrap().message;
+
+    assert!(message.starts_with("#123 Fix login"), "{message}");
+}
+
+#[test]
+fn refusals_read_as_plain_sentences() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    conflicting_side(&dir);
+    assert!(!git_status(&dir, &["merge", "side"]));
+
+    let commit_err = run_file_action(&dir, &commit(&["kept.txt"], &[], "x")).unwrap_err().to_string();
+    let finish_err = run_file_action(&dir, &finish(MergeKind::Merge, &[], "x")).unwrap_err().to_string();
+
+    for err in [commit_err, finish_err] {
+        assert!(!err.contains("  "), "{err:?}");
+    }
+}
+
+#[test]
+fn finishing_one_commit_of_a_cherry_pick_carries_on_with_the_queued_ones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    conflicting_side(&dir);
+    git(&dir, &["checkout", "-q", "side"]);
+    write(&dir, "edited.txt", "side again");
+    git(&dir, &["commit", "-q", "-am", "Second side change"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    assert!(!git_status(&dir, &["cherry-pick", "main..side"]));
+    let unfinished = unfinished_merge(&dir).unwrap().unwrap();
+    assert!(unfinished.queued);
+    write(&dir, "kept.txt", "resolved");
+    git(&dir, &["add", "kept.txt"]);
+
+    let not_queued = finish(MergeKind::CherryPick, &[], "Side change");
+    assert!(run_file_action(&dir, &not_queued).is_err(), "the queue would be left behind");
+    let action = FileAction::Finish {
+        merge: MergeKind::CherryPick,
+        stage: vec![],
+        message: "Side change".into(),
+        queued: true,
+    };
+    assert_eq!(action.command_lines(), vec!["git commit -m 'Side change'", "git cherry-pick --continue"]);
+    let runs = run(&dir, &action);
+
+    assert_eq!(runs.len(), 2);
+    assert_eq!(git(&dir, &["log", "-2", "--format=%s"]).trim_end(), "Second side change\nSide change");
+    assert_eq!(unfinished_merge(&dir).unwrap(), None);
+}
+
+#[test]
+fn a_single_commit_cherry_pick_has_nothing_queued() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    let side = conflicting_side(&dir);
+    assert!(!git_status(&dir, &["cherry-pick", &side]));
+    assert!(!unfinished_merge(&dir).unwrap().unwrap().queued);
 }
