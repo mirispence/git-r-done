@@ -295,3 +295,70 @@ export function errorMessage(error: unknown): string {
   if (typeof error === "object" && error !== null && "message" in error) return String(error.message);
   return String(error);
 }
+
+/** How a Setup check came out; "error" is blocking: Setup can't run until it is fixed. */
+export type CheckLevel = "ok" | "info" | "warn" | "error";
+
+/** One line of the Setup checks. */
+export type Check = { level: CheckLevel; text: string };
+
+/** A kind of project, recognised by its files, whose .gitignore template Setup uses. */
+export type ProjectType = "Laravel" | "Node" | "Python" | "Rust";
+
+/** What the Setup checks learned of a folder Setup can work on. */
+export type FolderFacts = {
+  isRepo: boolean;
+  hasCommits: boolean;
+  /** The current branch; null outside a repository or on a detached HEAD. */
+  branch: string | null;
+  dirty: boolean;
+  /** Where the remote named origin points, if there is one. */
+  origin: string | null;
+  hasGitignore: boolean;
+  envIgnored: boolean;
+  projectTypes: ProjectType[];
+  /** Files GitHub would reject for their size, by path from the folder. */
+  largeFiles: { path: string; bytes: number }[];
+};
+
+/** Whether a repository name is free on GitHub. */
+export type GithubCheck = {
+  /** The repository name checked. */
+  name: string;
+  check: Check;
+  /** The repository's web address, when it already exists. */
+  url: string | null;
+  /** The commands the check ran, for the log. */
+  runs: ActionRun[];
+};
+
+/** Everything the Setup checks found in a folder. */
+export type SetupChecks = {
+  folder: string;
+  /** The suggested repository name: the folder's name, sanitized. */
+  name: string;
+  /** The GitHub username, if gh is signed in. */
+  owner: string | null;
+  checks: Check[];
+  /** Null when the folder can't be set up at all (git missing, inside another repository, unusable .git). */
+  facts: FolderFacts | null;
+  /** Whether the suggested name is free on GitHub; null without facts, or when origin is already set. */
+  github: GithubCheck | null;
+  /** The commands the checks ran, for the log. */
+  runs: ActionRun[];
+};
+
+/** Runs the read-only Setup checks on a folder. Rejects with kind "notAFolder" for anything but a folder. */
+export function setupChecks(path: string): Promise<SetupChecks> {
+  return invoke<SetupChecks>("setup_checks", { path });
+}
+
+/** Checks whether `name` is free under `owner` on GitHub, running gh in the folder being set up. */
+export function setupGithubCheck(path: string, owner: string | null, name: string): Promise<GithubCheck> {
+  return invoke<GithubCheck>("setup_github_check", { path, owner, name });
+}
+
+/** A GitHub repository name made from `name`, as the back end makes one: whitespace becomes -, and anything but ASCII letters, digits, ., _ and - is dropped. */
+export function sanitizeRepoName(name: string): string {
+  return name.replace(/\s/g, "-").replace(/[^A-Za-z0-9._-]/g, "");
+}

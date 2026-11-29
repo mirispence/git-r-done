@@ -12,6 +12,7 @@ pub mod pr_flow;
 pub mod repo_list;
 pub mod repo_status;
 pub mod scan;
+pub mod setup;
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -77,6 +78,8 @@ pub fn run() {
             commands::pr_action_commands,
             commands::run_pr_action,
             commands::take_launch_path,
+            commands::setup_checks,
+            commands::setup_github_check,
         ])
         .run(tauri::generate_context!())
         .expect("error while running git-r-done");

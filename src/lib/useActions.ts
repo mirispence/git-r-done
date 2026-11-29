@@ -206,6 +206,19 @@ export function useActions(onDone: (path: string) => void) {
     [execute],
   );
 
+  /** Adds commands that already ran outside any Action (the Setup checks) to the log, under `label`. */
+  const record = useCallback((label: string, runs: ActionRun[]) => {
+    const added = runs.map((run) => ({
+      id: nextId.current++,
+      repo: label,
+      command: run.command,
+      state: run.ok ? ("ok" as const) : ("failed" as const),
+      output: run.output,
+      explanation: run.explanation,
+    }));
+    setLog((entries) => [...entries, ...added]);
+  }, []);
+
   /**
    * Fetches every given Repo not already busy, a few at a time. Leaves Last
    * Used alone. Ignored while a previous Fetch all is still running.
@@ -240,6 +253,7 @@ export function useActions(onDone: (path: string) => void) {
     runBranch,
     runHistory,
     runPr,
+    record,
     fetchAll,
     fetchingAll,
   };

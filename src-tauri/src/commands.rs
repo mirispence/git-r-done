@@ -17,6 +17,7 @@ use crate::pr_flow::{self, PrAction, PrInfo};
 use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, RepoSort, Settings, StateError};
 use crate::repo_status::{RepoStatus, StatusError, read_status};
 use crate::scan::{find_repos, find_repos_under, is_repo_root};
+use crate::setup::{self, GithubCheck, SetupChecks};
 
 pub type AppRepoList = Mutex<RepoList>;
 type ListState<'a> = tauri::State<'a, AppRepoList>;
@@ -348,6 +349,22 @@ pub async fn run_pr_action(
     validate_pr(&action)?;
     let _busy = start_action(&path, true, &list, &busy)?;
     Ok(blocking(move || pr_flow::run_pr_action(Path::new(&path), &action)).await??)
+}
+
+/// The Setup checks of a folder, run on a worker thread. They change nothing.
+#[tauri::command]
+pub async fn setup_checks(path: String) -> Result<SetupChecks, UiError> {
+    if !Path::new(&path).is_dir() {
+        return Err(UiError { kind: "notAFolder", message: format!("{path} is not a folder") });
+    }
+    blocking(move || setup::run_checks(Path::new(&path))).await
+}
+
+/// Whether `name` is free under `owner` on GitHub, asked with gh in the
+/// folder being set up, on a worker thread.
+#[tauri::command]
+pub async fn setup_github_check(path: String, owner: Option<String>, name: String) -> Result<GithubCheck, UiError> {
+    blocking(move || setup::check_github(Path::new(&path), owner.as_deref(), &name)).await
 }
 
 /// The path the app was launched with, once: a later call returns `None`

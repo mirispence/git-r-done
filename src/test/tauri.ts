@@ -5,12 +5,14 @@ import type {
   BranchAction,
   ChangedFile,
   FileAction,
+  GithubCheck,
   HistoryAction,
   MergeKind,
   PrAction,
   Repo,
   RepoSort,
   RepoStatus,
+  SetupChecks,
   UnfinishedMerge,
 } from "@/lib/api";
 
@@ -76,7 +78,28 @@ type Backend = {
   pr?: Record<string, FakePr>;
   /** The path the app was started with (`git-r-done <path>`). */
   launch?: string;
+  /** The Setup checks per folder; unlisted folders are rejected as not a folder. */
+  setup?: Record<string, SetupChecks>;
+  /** GitHub repository names that already exist, as `owner/name`. */
+  githubRepos?: string[];
 };
+
+/** What the fake's GitHub check says of `owner/name`. */
+export function fakeGithubCheck(owner: string | null, name: string, githubRepos: string[] = []): GithubCheck {
+  if (!name) return { name, check: { level: "error", text: "The repository name is empty or not allowed" }, url: null, runs: [] };
+  const full = `${owner}/${name}`;
+  const command = `gh repo view ${full} --json url --jq .url`;
+  const exists = githubRepos.includes(full);
+  const url = exists ? `https://github.com/${full}` : null;
+  return {
+    name,
+    check: exists
+      ? { level: "warn", text: `${full} already exists on GitHub (${url})` }
+      : { level: "ok", text: `${full} doesn't exist on GitHub yet; Setup will create it` },
+    url,
+    runs: [{ command, ok: true, output: url ?? "", explanation: null }],
+  };
+}
 
 /** The fake's PR flow on a Repo: its Main Branch, latest Commit Message, and the link gh prints. */
 export type FakePr = { mainBranch?: string | null; latestCommit?: string | null; url?: string };
@@ -171,6 +194,8 @@ export function backend({
   history = {},
   pr = {},
   launch,
+  setup = {},
+  githubRepos = [],
 }: Backend = {}) {
   launchPath = launch ?? null;
   const state = { repos, scanRoots, excluded, found, changes, unfinished, sort, branches };
@@ -301,6 +326,15 @@ export function backend({
       }
       case "run_pr_action":
         return prAction(path, args!.action as PrAction);
+      case "setup_checks": {
+        const found = setup[path];
+        if (!found) throw { kind: "notAFolder", message: `${path} is not a folder` };
+        return found;
+      }
+      case "setup_github_check": {
+        const { owner, name } = args as unknown as { owner: string | null; name: string };
+        return fakeGithubCheck(owner, name, githubRepos);
+      }
       case "take_launch_path": {
         const taken = launchPath;
         launchPath = null;
