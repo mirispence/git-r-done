@@ -16,6 +16,7 @@ import { ActionPanel } from "@/components/ActionPanel";
 import { BranchPanel, type BranchPrompt } from "@/components/BranchPanel";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { CommitDialog } from "@/components/CommitDialog";
+import { HistoryPanel } from "@/components/HistoryPanel";
 import { Button } from "@/components/ui/button";
 import { RepoList, RepoListControls } from "@/components/RepoList";
 import { SettingsView } from "@/components/SettingsView";
@@ -26,6 +27,7 @@ import {
   errorMessage,
   getRepoSort,
   getSettings,
+  historyActionCommands,
   listRepos,
   pickFolder,
   removeRepo,
@@ -36,6 +38,7 @@ import {
   type Action,
   type BranchAction,
   type FileAction,
+  type HistoryAction,
   type Repo,
   type RepoSort,
   type Settings,
@@ -82,6 +85,8 @@ export default function App() {
   const [hoveredBranch, setHoveredBranch] = useState<BranchAction | null>(null);
   /** A switch or delete waiting on the user. Only one question is open at a time, so y/n answers just one. */
   const [branchPrompt, setBranchPrompt] = useState<BranchPrompt | null>(null);
+  /** The History Action under the pointer or focus, for the Command Preview. */
+  const [hoveredHistory, setHoveredHistory] = useState<HistoryAction | null>(null);
   /** The file Action under the pointer or focus, for the Command Preview. */
   const [hoveredFile, setHoveredFile] = useState<FileAction | null>(null);
   /** Whether the Commit dialog is open. */
@@ -205,6 +210,7 @@ export default function App() {
     setHovered(null);
     setHoveredFile(null);
     setHoveredBranch(null);
+    setHoveredHistory(null);
     setBranchPrompt(null);
     closeCommit();
   }
@@ -267,6 +273,7 @@ export default function App() {
   const branchSource: BranchAction | null =
     hoveredBranch ?? (branchPrompt?.kind === "delete" ? { kind: "delete", name: branchPrompt.name } : null);
   const branchLines = useCommandLines(branchSource, branchActionCommands);
+  const historyLines = useCommandLines(hoveredHistory, historyActionCommands);
 
   /** The Command Preview: what is being confirmed, pointed at, drafted or running. */
   function previewLines(): string[] | null {
@@ -274,6 +281,7 @@ export default function App() {
     if (confirmingPush) return [actions.commandFor("push")];
     if (hovered) return [actions.commandFor(hovered)];
     if (branchSource) return branchLines;
+    if (hoveredHistory) return historyLines;
     if (fileSource) {
       if (!fileLines) return null;
       return commitShown && previewPush ? [...fileLines, actions.commandFor("push")] : fileLines;
@@ -387,6 +395,22 @@ export default function App() {
                         setConfirmingPush(false);
                         markUsed(current);
                         return actions.runBranch(current, action);
+                      }}
+                    />
+                  </div>
+                )}
+                {!currentMissing && (
+                  <div className="mb-4 flex w-full justify-center">
+                    <HistoryPanel
+                      // Each Repo starts with no commits listed, so one Repo's log never shows for another.
+                      key={current.path}
+                      dirty={!!currentStatus?.dirty}
+                      busy={!!running}
+                      disabled={!actions.ready}
+                      onPreview={setHoveredHistory}
+                      onRun={(action) => {
+                        markUsed(current);
+                        return actions.runHistory(current, action);
                       }}
                     />
                   </div>

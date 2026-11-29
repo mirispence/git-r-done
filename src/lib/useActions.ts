@@ -5,13 +5,16 @@ import {
   branchActionCommands,
   errorMessage,
   fileActionCommands,
+  historyActionCommands,
   runAction,
   runBranchAction,
   runFileAction,
+  runHistoryAction,
   type Action,
   type ActionRun,
   type BranchAction,
   type FileAction,
+  type HistoryAction,
   type Repo,
 } from "@/lib/api";
 
@@ -27,7 +30,10 @@ export type LogEntry = {
 };
 
 /** What a Repo is running: which Action, and its commands once known. */
-export type Running = { kind: Action | FileAction["kind"] | BranchAction["kind"]; commands: string[] };
+export type Running = {
+  kind: Action | FileAction["kind"] | BranchAction["kind"] | HistoryAction["kind"];
+  commands: string[];
+};
 
 /** How many Repos "Fetch all" fetches at once. */
 const FETCH_ALL_LIMIT = 4;
@@ -161,6 +167,25 @@ export function useActions(onDone: (path: string) => void) {
   );
 
   /**
+   * Logs, stashes or pops the stash of a Repo. Resolves with whether every
+   * step succeeded and the runs themselves, whose output a Log is read from;
+   * no runs if nothing ran.
+   */
+  const runHistory = useCallback(
+    async (repo: Repo, action: HistoryAction) => {
+      let runs: ActionRun[] = [];
+      const ok = await execute(
+        repo,
+        action.kind,
+        () => historyActionCommands(action),
+        async () => (runs = await runHistoryAction(repo.path, action)),
+      );
+      return { ok, runs };
+    },
+    [execute],
+  );
+
+  /**
    * Fetches every given Repo not already busy, a few at a time. Leaves Last
    * Used alone. Ignored while a previous Fetch all is still running.
    */
@@ -183,5 +208,17 @@ export function useActions(onDone: (path: string) => void) {
     [run],
   );
 
-  return { ready: commands !== null, loadError, commandFor, busy, log, run, runFile, runBranch, fetchAll, fetchingAll };
+  return {
+    ready: commands !== null,
+    loadError,
+    commandFor,
+    busy,
+    log,
+    run,
+    runFile,
+    runBranch,
+    runHistory,
+    fetchAll,
+    fetchingAll,
+  };
 }

@@ -75,7 +75,7 @@ impl BranchAction {
 }
 
 /// The stash's top entry, if any.
-fn stash_top(root: &Path) -> Option<String> {
+pub(crate) fn stash_top(root: &Path) -> Option<String> {
     git::run(root, &["rev-parse", "-q", "--verify", "refs/stash"]).ok().map(|s| s.trim().to_owned())
 }
 
