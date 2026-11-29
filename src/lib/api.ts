@@ -186,6 +186,32 @@ export function runFileAction(path: string, action: FileAction): Promise<ActionR
   return invoke<ActionRun[]>("run_file_action", { path, action });
 }
 
+/** A Repo's local branches, by name. Rejects with kind "missing" for a Missing Repo. */
+export function repoBranches(path: string): Promise<string[]> {
+  return invoke<string[]>("repo_branches", { path });
+}
+
+/**
+ * An Action on a Repo's local branches. Create makes a branch and switches to
+ * it. Switch moves to a local branch; with `stash`, uncommitted changes
+ * (untracked files too) are stashed first, otherwise git carries them over or
+ * refuses. Delete removes a merged branch only, never forcing.
+ */
+export type BranchAction =
+  | { kind: "create"; name: string }
+  | { kind: "switch"; name: string; stash: boolean }
+  | { kind: "delete"; name: string };
+
+/** The Command Preview of a Branch Action, one line per step. Rejects with kind "invalid" for an empty name or one starting with -. */
+export function branchActionCommands(action: BranchAction): Promise<string[]> {
+  return invoke<string[]>("branch_action_commands", { action });
+}
+
+/** Runs a Branch Action on a Repo; it counts as used. Resolves and rejects like `runFileAction`. */
+export function runBranchAction(path: string, action: BranchAction): Promise<ActionRun[]> {
+  return invoke<ActionRun[]>("run_branch_action", { path, action });
+}
+
 /** Opens the folder picker; null when cancelled. */
 export async function pickFolder(title: string): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title });

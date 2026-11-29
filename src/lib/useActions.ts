@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   actionCommands,
+  branchActionCommands,
   errorMessage,
   fileActionCommands,
   runAction,
+  runBranchAction,
   runFileAction,
   type Action,
   type ActionRun,
+  type BranchAction,
   type FileAction,
   type Repo,
 } from "@/lib/api";
@@ -24,7 +27,7 @@ export type LogEntry = {
 };
 
 /** What a Repo is running: which Action, and its commands once known. */
-export type Running = { kind: Action | FileAction["kind"]; commands: string[] };
+export type Running = { kind: Action | FileAction["kind"] | BranchAction["kind"]; commands: string[] };
 
 /** How many Repos "Fetch all" fetches at once. */
 const FETCH_ALL_LIMIT = 4;
@@ -145,6 +148,18 @@ export function useActions(onDone: (path: string) => void) {
     [execute],
   );
 
+  /** Creates, switches to or deletes one of a Repo's local branches. */
+  const runBranch = useCallback(
+    (repo: Repo, action: BranchAction) =>
+      execute(
+        repo,
+        action.kind,
+        () => branchActionCommands(action),
+        () => runBranchAction(repo.path, action),
+      ),
+    [execute],
+  );
+
   /**
    * Fetches every given Repo not already busy, a few at a time. Leaves Last
    * Used alone. Ignored while a previous Fetch all is still running.
@@ -168,5 +183,5 @@ export function useActions(onDone: (path: string) => void) {
     [run],
   );
 
-  return { ready: commands !== null, loadError, commandFor, busy, log, run, runFile, fetchAll, fetchingAll };
+  return { ready: commands !== null, loadError, commandFor, busy, log, run, runFile, runBranch, fetchAll, fetchingAll };
 }

@@ -1,7 +1,7 @@
 // Stand-ins for the Tauri APIs (mocked in setup.ts) and a fake back end.
 import { vi } from "vitest";
 
-import type { ChangedFile, FileAction, MergeKind, Repo, RepoSort, RepoStatus, UnfinishedMerge } from "@/lib/api";
+import type { BranchAction, ChangedFile, FileAction, MergeKind, Repo, RepoSort, RepoStatus, UnfinishedMerge } from "@/lib/api";
 
 export const invoke = vi.fn();
 export const open = vi.fn();
@@ -40,6 +40,8 @@ type Backend = {
   unfinished?: Record<string, UnfinishedMerge>;
   /** The saved sort; Last Used when unset. */
   sort?: RepoSort;
+  /** Local branches per path; unlisted paths have just main. Creating and deleting change them. */
+  branches?: Record<string, string[]>;
 };
 
 /** The fake's Command Preview for each Action. */
@@ -69,6 +71,18 @@ export function fakeFileCommands(action: FileAction): string[] {
   }
 }
 
+/** The fake's Command Preview for a Branch Action, one line per step. */
+export function fakeBranchCommands(action: BranchAction): string[] {
+  switch (action.kind) {
+    case "create":
+      return [`git switch -c ${action.name}`];
+    case "switch":
+      return [...(action.stash ? ["git stash push --include-untracked"] : []), `git switch ${action.name}`];
+    case "delete":
+      return [`git branch -d ${action.name}`];
+  }
+}
+
 const isUnder = (path: string, root: string) => path.startsWith(`${root}\\`);
 
 /** A fake back end holding a Repo List. Returns its live state. */
@@ -82,8 +96,15 @@ export function backend({
   changes = {},
   unfinished = {},
   sort = "lastUsed",
+  branches = {},
 }: Backend = {}) {
-  const state = { repos, scanRoots, excluded, found, changes, unfinished, sort };
+  const state = { repos, scanRoots, excluded, found, changes, unfinished, sort, branches };
+  const branchesOf = (path: string) => state.branches[path] ?? ["main"];
+  const branchAction = (path: string, action: BranchAction) => {
+    if (action.kind === "create") state.branches[path] = [...branchesOf(path), action.name].sort();
+    if (action.kind === "delete") state.branches[path] = branchesOf(path).filter((b) => b !== action.name);
+    return fakeBranchCommands(action).map((command) => ({ command, ok: true, output: "", explanation: null }));
+  };
   const listed = () => state.repos.map(({ path, name, lastUsed }) => ({ path, name, lastUsed }));
   const settings = () => ({ scanRoots: [...state.scanRoots], excluded: [...state.excluded] });
   const scan = (root: string) => {
@@ -167,6 +188,12 @@ export function backend({
         return fakeFileCommands(args!.action as FileAction);
       case "run_file_action":
         return fileAction(path, args!.action as FileAction);
+      case "repo_branches":
+        return branchesOf(path);
+      case "branch_action_commands":
+        return fakeBranchCommands(args!.action as BranchAction);
+      case "run_branch_action":
+        return branchAction(path, args!.action as BranchAction);
     }
     throw new Error(`unexpected command ${command}`);
   });
