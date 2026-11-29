@@ -47,6 +47,21 @@ pub enum RepoSort {
     LastUsed,
 }
 
+/// The colour theme: the operating system's light or dark setting, or one
+/// chosen outright.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Theme {
+    Light,
+    Dark,
+    /// Follow the operating system. Also what an unknown saved value loads
+    /// as, so a theme this version doesn't know can't reset the whole file
+    /// (serde wants that catch-all last).
+    #[default]
+    #[serde(other)]
+    System,
+}
+
 /// The on-disk shape of `state.json`.
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +76,9 @@ struct State {
     /// Whether the window stays above other windows.
     #[serde(default)]
     pinned: bool,
+    /// The colour theme; System until the user picks another.
+    #[serde(default)]
+    theme: Theme,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -241,6 +259,16 @@ impl RepoList {
     /// Saves whether the window is pinned above other windows.
     pub fn set_pinned(&mut self, pinned: bool) -> Result<(), StateError> {
         self.change(|state| state.pinned = pinned)
+    }
+
+    /// The colour theme; System until the user picks another.
+    pub fn theme(&self) -> Theme {
+        self.state.theme
+    }
+
+    /// Saves the colour theme.
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), StateError> {
+        self.change(|state| state.theme = theme)
     }
 
     /// Lets rescans find an Excluded Repo again.
@@ -596,5 +624,29 @@ mod tests {
         list.set_pinned(true).unwrap();
 
         assert!(RepoList::load(&state).unwrap().pinned());
+    }
+
+    #[test]
+    fn the_theme_is_system_until_chosen_and_the_choice_survives_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        let mut list = RepoList::load(&state).unwrap();
+        assert_eq!(list.theme(), Theme::System);
+
+        list.set_theme(Theme::Dark).unwrap();
+
+        assert_eq!(RepoList::load(&state).unwrap().theme(), Theme::Dark);
+        assert!(std::fs::read_to_string(&state).unwrap().contains(r#""theme": "dark""#));
+    }
+
+    #[test]
+    fn a_state_file_from_before_themes_or_with_an_unknown_theme_loads_as_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        std::fs::write(&state, r#"{ "repos": [] }"#).unwrap();
+        assert_eq!(RepoList::load(&state).unwrap().theme(), Theme::System);
+
+        std::fs::write(&state, r#"{ "repos": [], "theme": "solarized" }"#).unwrap();
+        assert_eq!(RepoList::load(&state).unwrap().theme(), Theme::System);
     }
 }

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArchiveRestore, Archive, History } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Island, PanelHeader } from "@/components/ui/island";
 import type { ActionRun, HistoryAction } from "@/lib/api";
 import { LOG_COUNT, parseLog, type LogCommit } from "@/lib/history";
 
@@ -50,9 +51,8 @@ export function HistoryPanel({ dirty, busy, disabled, onPreview, onRun }: Props)
   }
 
   return (
-    <section aria-label="History" className="flex w-full max-w-xl flex-col gap-2 text-sm text-foreground">
-      <div className="flex items-center gap-2">
-        <h2 className="mr-auto text-xs font-semibold tracking-wide text-muted-foreground uppercase">History</h2>
+    <Island aria-label="History" className="flex w-full max-w-xl flex-col gap-2 text-sm text-foreground">
+      <PanelHeader title="History">
         <Button variant="outline" size="sm" disabled={off} onClick={() => start(log)} {...preview(log)}>
           <History />
           Show log
@@ -78,9 +78,9 @@ export function HistoryPanel({ dirty, busy, disabled, onPreview, onRun }: Props)
           <ArchiveRestore />
           Stash pop
         </Button>
-      </div>
+      </PanelHeader>
       {problem && (
-        <p role="alert" className="rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
+        <p role="alert" className="rounded-lg bg-status-error/10 px-2 py-1.5 text-xs text-status-error">
           {problem}
         </p>
       )}
@@ -88,9 +88,9 @@ export function HistoryPanel({ dirty, busy, disabled, onPreview, onRun }: Props)
         (commits.length === 0 ? (
           <p className="text-xs text-muted-foreground">No commits.</p>
         ) : (
-          <ol aria-label="Commits" className="divide-y divide-border/50 rounded-md border bg-card text-xs">
+          <ol aria-label="Commits" className="-mx-1 divide-y divide-border/60 text-xs">
             {commits.map((c) => (
-              <li key={c.hash} className="flex items-baseline gap-2 px-2 py-0.5">
+              <li key={c.hash} className="flex items-baseline gap-2 px-1 py-1">
                 <span className="shrink-0 font-mono text-muted-foreground">{c.hash}</span>
                 <span className="min-w-0 flex-1 truncate" title={c.subject}>
                   {c.subject}
@@ -101,6 +101,6 @@ export function HistoryPanel({ dirty, busy, disabled, onPreview, onRun }: Props)
             ))}
           </ol>
         ))}
-    </section>
+    </Island>
   );
 }

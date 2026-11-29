@@ -22,6 +22,7 @@ import { CommitDialog, type AfterCommit } from "@/components/CommitDialog";
 import { HistoryPanel } from "@/components/HistoryPanel";
 import { PrPanel, type PrDraft } from "@/components/PrPanel";
 import { Button } from "@/components/ui/button";
+import { Island, PanelHeader } from "@/components/ui/island";
 import { RepoList, RepoListControls } from "@/components/RepoList";
 import { SettingsView } from "@/components/SettingsView";
 import { SetupPanel } from "@/components/SetupPanel";
@@ -60,6 +61,7 @@ import { usePrInfo } from "@/lib/usePrInfo";
 import { useChanges, useCommandLines, useFileActionCommands } from "@/lib/useChanges";
 import { filterRepos, sortRepos } from "@/lib/repoSort";
 import { shortcutProps, useShortcuts, withShortcut, type ShortcutId } from "@/lib/shortcuts";
+import { useTheme } from "@/lib/theme";
 import { isMissing, useRepoStatuses } from "@/lib/useRepoStatuses";
 import { cn } from "@/lib/utils";
 
@@ -69,6 +71,8 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const showError = useCallback((e: unknown) => setError(errorMessage(e)), []);
+  const [theme, setTheme] = useTheme(showError);
   const { statuses, refreshStatus } = useRepoStatuses(repos);
   const [sort, setSort] = useState<RepoSort>("lastUsed");
   /** The type-to-filter text; not saved. */
@@ -407,94 +411,101 @@ export default function App() {
   const previewed = previewLines();
 
   return (
-    <div className="flex h-full">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
-        <div className="flex items-center justify-between py-1 pr-1.5 pl-3">
-          <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Repos</span>
-          <span className="flex items-center">
-            <IconButton
-              label="Fetch all"
-              title="Fetch every Repo"
-              onClick={onFetchAll}
-              disabled={!actions.ready || actions.fetchingAll}
-            >
-              <CloudDownload />
-            </IconButton>
-            <IconButton label="Refresh status" onClick={refresh} shortcut="refresh">
-              <RefreshCw />
-            </IconButton>
-            <IconButton label="Rescan" title="Rescan Scan Roots" onClick={onRescan}>
-              <ScanSearch />
-            </IconButton>
-            <IconButton
-              label="Pin on top"
-              title={pinned ? "Unpin: let other windows cover this one" : "Pin on top: keep this window above others"}
-              onClick={onTogglePin}
-              pressed={!!pinned}
-              disabled={pinned === null}
-            >
-              {pinned ? <PinOff /> : <Pin />}
-            </IconButton>
-            <IconButton label="Settings" onClick={onToggleSettings} pressed={showSettings}>
-              <SettingsIcon />
-            </IconButton>
-          </span>
-        </div>
-        <div className="flex flex-wrap gap-1 px-1.5 pb-2">
-          <Button variant="ghost" size="sm" onClick={onAddRepo}>
-            <FolderPlus />
-            Add Repo…
-          </Button>
-          <Button variant="ghost" size="sm" onClick={onAddScanRoot}>
-            <FolderSearch />
-            Add Scan Root…
-          </Button>
-          <Button variant="ghost" size="sm" onClick={onSetUpFolder}>
-            <FolderCog />
-            Set Up Folder…
-          </Button>
-        </div>
-        {error && (
-          <p role="alert" className="mx-3 mb-2 rounded-md bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
-            {error}
-          </p>
-        )}
-        {offerSetup && (
-          <div role="alert" className="mx-3 mb-2 flex flex-col gap-1 rounded-md bg-accent px-2 py-1.5 text-xs">
-            <p>
-              <span className="font-mono">{offerSetup}</span> is not the root folder of a git repository. Setup can make
-              it one.
-            </p>
-            <span className="flex gap-1">
-              <Button size="sm" onClick={() => setUp(offerSetup)}>
-                <FolderCog />
-                Set it up…
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setOfferSetup(null)}>
-                Dismiss
-              </Button>
+    <div className="flex h-full gap-2 bg-canvas p-2">
+      <Island asChild className="flex w-64 shrink-0 flex-col p-0">
+        <aside>
+          <PanelHeader title="Repos" className="py-1.5 pr-1.5 pl-3.5">
+            <span className="flex items-center">
+              <IconButton
+                label="Fetch all"
+                title="Fetch every Repo"
+                onClick={onFetchAll}
+                disabled={!actions.ready || actions.fetchingAll}
+              >
+                <CloudDownload />
+              </IconButton>
+              <IconButton label="Refresh status" onClick={refresh} shortcut="refresh">
+                <RefreshCw />
+              </IconButton>
+              <IconButton label="Rescan" title="Rescan Scan Roots" onClick={onRescan}>
+                <ScanSearch />
+              </IconButton>
+              <IconButton
+                label="Pin on top"
+                title={pinned ? "Unpin: let other windows cover this one" : "Pin on top: keep this window above others"}
+                onClick={onTogglePin}
+                pressed={!!pinned}
+                disabled={pinned === null}
+              >
+                {pinned ? <PinOff /> : <Pin />}
+              </IconButton>
+              <IconButton label="Settings" onClick={onToggleSettings} pressed={showSettings}>
+                <SettingsIcon />
+              </IconButton>
             </span>
+          </PanelHeader>
+          <div className="flex flex-wrap gap-1 px-1.5 pb-2">
+            <Button variant="ghost" size="sm" onClick={onAddRepo}>
+              <FolderPlus />
+              Add Repo…
+            </Button>
+            <Button variant="ghost" size="sm" onClick={onAddScanRoot}>
+              <FolderSearch />
+              Add Scan Root…
+            </Button>
+            <Button variant="ghost" size="sm" onClick={onSetUpFolder}>
+              <FolderCog />
+              Set Up Folder…
+            </Button>
           </div>
-        )}
-        <RepoListControls sort={sort} onSort={onSort} filter={filter} onFilter={setFilter} />
-        {repos.length > 0 && shown.length === 0 && (
-          <p className="px-3 text-xs text-muted-foreground">No Repo names match “{filter.trim()}”.</p>
-        )}
-        <RepoList repos={shown} statuses={statuses} selected={selected} onSelect={select} />
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
+          {error && (
+            <p role="alert" className="mx-3 mb-2 rounded-lg bg-status-error/10 px-2 py-1.5 text-xs text-status-error">
+              {error}
+            </p>
+          )}
+          {offerSetup && (
+            <div role="alert" className="mx-3 mb-2 flex flex-col gap-1 rounded-lg bg-muted px-2 py-1.5 text-xs">
+              <p>
+                <span className="font-mono">{offerSetup}</span> is not the root folder of a git repository. Setup can make
+                it one.
+              </p>
+              <span className="flex gap-1">
+                <Button size="sm" onClick={() => setUp(offerSetup)}>
+                  <FolderCog />
+                  Set it up…
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setOfferSetup(null)}>
+                  Dismiss
+                </Button>
+              </span>
+            </div>
+          )}
+          <RepoListControls sort={sort} onSort={onSort} filter={filter} onFilter={setFilter} />
+          {repos.length > 0 && shown.length === 0 && (
+            <p className="px-3 text-xs text-muted-foreground">No Repo names match “{filter.trim()}”.</p>
+          )}
+          <RepoList repos={shown} statuses={statuses} selected={selected} onSelect={select} />
+        </aside>
+      </Island>
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="relative flex min-h-0 flex-1 flex-col">
           <main
             // Behind the Commit dialog nothing can be focused or clicked, so no hidden Action runs meanwhile.
             inert={commitShown}
             className={cn(
-              "flex flex-1 flex-col items-center gap-2 overflow-y-auto p-6 text-muted-foreground",
+              "flex flex-1 flex-col items-center gap-2 overflow-y-auto text-muted-foreground",
               // Settings and a Repo's changes can outgrow the window; centring would push their top out of scroll reach.
               showSettings || setup || current ? "justify-start" : "justify-center",
             )}
           >
             {showSettings ? (
-              <SettingsView settings={settings} onRemoveScanRoot={onRemoveScanRoot} onUnexclude={onUnexclude} />
+              <SettingsView
+                settings={settings}
+                theme={theme}
+                onTheme={setTheme}
+                onRemoveScanRoot={onRemoveScanRoot}
+                onUnexclude={onUnexclude}
+              />
             ) : setup ? (
               <SetupPanel
                 key={setup.pick}
@@ -509,96 +520,92 @@ export default function App() {
               />
             ) : current ? (
               <>
-                <GitBranch className="size-6" />
-                <p className="font-medium text-foreground">{current.name}</p>
-                <p className="font-mono text-xs">{current.path}</p>
-                {currentMissing && (
-                  <p className="text-sm text-destructive">This folder is gone or is no longer a git repository.</p>
-                )}
-                {actions.loadError && (
-                  <p className="text-sm text-destructive">Actions are unavailable: {actions.loadError}</p>
-                )}
-                <div className="my-4">
-                  <ActionPanel
+                <Island className="flex w-full max-w-xl flex-col items-center gap-1 py-4">
+                  <GitBranch className="size-6" />
+                  <p className="font-semibold text-foreground">{current.name}</p>
+                  <p className="font-mono text-xs">{current.path}</p>
+                  {currentMissing && (
+                    <p className="text-sm text-status-error">This folder is gone or is no longer a git repository.</p>
+                  )}
+                  {actions.loadError && (
+                    <p className="text-sm text-status-error">Actions are unavailable: {actions.loadError}</p>
+                  )}
+                  <div className="mt-3">
+                    <ActionPanel
+                      repoName={current.name}
+                      running={running?.kind}
+                      disabled={!actions.ready || currentMissing}
+                      confirmingPush={confirmingPush}
+                      onConfirmingPush={askPush}
+                      commandFor={actions.commandFor}
+                      onPreview={setHovered}
+                      onRun={(action) => {
+                        // The clicked button is disabled now, so it won't report leaving.
+                        setHovered(null);
+                        markUsed(current);
+                        actions.run(current, action, true);
+                      }}
+                    />
+                  </div>
+                </Island>
+                {!currentMissing && (
+                  <BranchPanel
                     repoName={current.name}
-                    running={running?.kind}
-                    disabled={!actions.ready || currentMissing}
-                    confirmingPush={confirmingPush}
-                    onConfirmingPush={askPush}
-                    commandFor={actions.commandFor}
-                    onPreview={setHovered}
+                    head={currentStatus?.head.kind === "branch" ? currentStatus.head.name : null}
+                    branches={branches.branches}
+                    error={branches.error}
+                    dirty={!!currentStatus?.dirty}
+                    busy={!!running}
+                    disabled={!actions.ready}
+                    prompt={branchPrompt}
+                    onPrompt={askBranch}
+                    onPreview={setHoveredBranch}
                     onRun={(action) => {
-                      // The clicked button is disabled now, so it won't report leaving.
-                      setHovered(null);
+                      // A pending Push would otherwise push whichever branch this checks out.
+                      setConfirmingPush(false);
                       markUsed(current);
-                      actions.run(current, action, true);
+                      return actions.runBranch(current, action);
                     }}
                   />
-                </div>
+                )}
                 {!currentMissing && (
-                  <div className="mb-4 flex w-full justify-center">
-                    <BranchPanel
-                      repoName={current.name}
-                      head={currentStatus?.head.kind === "branch" ? currentStatus.head.name : null}
-                      branches={branches.branches}
-                      error={branches.error}
-                      dirty={!!currentStatus?.dirty}
-                      busy={!!running}
-                      disabled={!actions.ready}
-                      prompt={branchPrompt}
-                      onPrompt={askBranch}
-                      onPreview={setHoveredBranch}
-                      onRun={(action) => {
-                        // A pending Push would otherwise push whichever branch this checks out.
+                  <HistoryPanel
+                    // Each Repo starts with no commits listed, so one Repo's log never shows for another.
+                    key={`history|${current.path}`}
+                    dirty={!!currentStatus?.dirty}
+                    busy={!!running}
+                    disabled={!actions.ready}
+                    onPreview={setHoveredHistory}
+                    onRun={(action) => {
+                      markUsed(current);
+                      return actions.runHistory(current, action);
+                    }}
+                  />
+                )}
+                {!currentMissing && (
+                  <PrPanel
+                    // Each Repo starts with no PR link shown, so one Repo's PR never shows for another.
+                    key={`pr|${current.path}`}
+                    mainBranch={pr.info?.mainBranch ?? null}
+                    latestCommit={pr.info?.latestCommit ?? null}
+                    error={pr.error}
+                    known={pr.info !== null}
+                    dirty={!!currentStatus?.dirty}
+                    head={currentStatus?.head.kind === "branch" ? currentStatus.head.name : null}
+                    busy={!!running}
+                    disabled={!actions.ready}
+                    draft={prDraft}
+                    onDraft={(draft) => {
+                      if (draft) {
+                        // An unanswered Push or delete confirmation would otherwise take y/n from the PR form.
                         setConfirmingPush(false);
-                        markUsed(current);
-                        return actions.runBranch(current, action);
-                      }}
-                    />
-                  </div>
-                )}
-                {!currentMissing && (
-                  <div className="mb-4 flex w-full justify-center">
-                    <HistoryPanel
-                      // Each Repo starts with no commits listed, so one Repo's log never shows for another.
-                      key={current.path}
-                      dirty={!!currentStatus?.dirty}
-                      busy={!!running}
-                      disabled={!actions.ready}
-                      onPreview={setHoveredHistory}
-                      onRun={(action) => {
-                        markUsed(current);
-                        return actions.runHistory(current, action);
-                      }}
-                    />
-                  </div>
-                )}
-                {!currentMissing && (
-                  <div className="mb-4 flex w-full justify-center">
-                    <PrPanel
-                      // Each Repo starts with no PR link shown, so one Repo's PR never shows for another.
-                      key={current.path}
-                      mainBranch={pr.info?.mainBranch ?? null}
-                      latestCommit={pr.info?.latestCommit ?? null}
-                      error={pr.error}
-                      known={pr.info !== null}
-                      dirty={!!currentStatus?.dirty}
-                      head={currentStatus?.head.kind === "branch" ? currentStatus.head.name : null}
-                      busy={!!running}
-                      disabled={!actions.ready}
-                      draft={prDraft}
-                      onDraft={(draft) => {
-                        if (draft) {
-                          // An unanswered Push or delete confirmation would otherwise take y/n from the PR form.
-                          setConfirmingPush(false);
-                          setBranchPrompt(null);
-                        }
-                        setPrDraft(draft);
-                      }}
-                      onPreview={setHoveredPr}
-                      onRun={(action) => onPr(current, action)}
-                    />
-                  </div>
+                        setBranchPrompt(null);
+                      }
+                      setPrDraft(draft);
+                    }}
+                    onPreview={setHoveredPr}
+                    onRun={(action) => onPr(current, action)}
+                  />
                 )}
                 {!currentMissing && (
                   <ChangesPanel
@@ -656,7 +663,7 @@ export default function App() {
         <ActionLog entries={actions.log} />
         <footer
           aria-label="Command Preview"
-          className="border-t border-border bg-sidebar px-3 py-1.5 font-mono text-xs text-muted-foreground"
+          className="-mt-1 px-2 font-mono text-xs text-muted-foreground"
         >
           {previewed ? (
             previewed.map((line, i) => (

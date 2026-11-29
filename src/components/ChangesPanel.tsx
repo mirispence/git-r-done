@@ -1,6 +1,7 @@
 import { GitCommitHorizontal, Minus, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Island, PanelHeader } from "@/components/ui/island";
 import { mergeName, type Change, type ChangedFile, type FileAction, type UnfinishedMerge } from "@/lib/api";
 import { shortcutProps, withShortcut } from "@/lib/shortcuts";
 import { pathsOf } from "@/lib/useChanges";
@@ -9,11 +10,11 @@ import { cn } from "@/lib/utils";
 const LABELS: Record<Change, { letter: string; label: string; className: string }> = {
   modified: { letter: "M", label: "modified", className: "text-change-modified" },
   added: { letter: "A", label: "added", className: "text-change-added" },
-  deleted: { letter: "D", label: "deleted", className: "text-destructive" },
+  deleted: { letter: "D", label: "deleted", className: "text-change-deleted" },
   renamed: { letter: "R", label: "renamed", className: "text-change-renamed" },
   copied: { letter: "C", label: "copied", className: "text-change-renamed" },
   untracked: { letter: "?", label: "untracked", className: "text-muted-foreground" },
-  conflicted: { letter: "!", label: "conflicted", className: "text-destructive" },
+  conflicted: { letter: "!", label: "conflicted", className: "text-status-conflict" },
 };
 
 export function ChangeBadge({ change }: { change: Change }) {
@@ -41,7 +42,14 @@ type Props = {
 
 /** A Repo's changed files, each with Stage and/or Unstage, and the button that opens the Commit dialog. */
 export function ChangesPanel({ files, unfinished, error, disabled, onPreview, onRun, onCommit }: Props) {
-  if (error) return <p className="text-sm text-destructive">Couldn't list changed files: {error}</p>;
+  if (error) {
+    return (
+      <Island aria-label="Changes" className="flex w-full max-w-xl flex-col gap-2">
+        <PanelHeader title="Changes" />
+        <p className="text-sm text-status-error">Couldn't list changed files: {error}</p>
+      </Island>
+    );
+  }
   if (!files) return null;
 
   const fileButton = (file: ChangedFile, kind: "stage" | "unstage") => {
@@ -72,11 +80,8 @@ export function ChangesPanel({ files, unfinished, error, disabled, onPreview, on
   };
 
   return (
-    <section aria-label="Changes" className="flex w-full max-w-xl flex-col gap-2">
-      <div className="flex items-center justify-between">
-        <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-          Changes{files.length > 0 && ` (${files.length})`}
-        </h2>
+    <Island aria-label="Changes" className="flex w-full max-w-xl flex-col gap-2">
+      <PanelHeader title={<>Changes{files.length > 0 && ` (${files.length})`}</>}>
         <Button
           size="sm"
           disabled={disabled || (files.length === 0 && !unfinished)}
@@ -87,14 +92,14 @@ export function ChangesPanel({ files, unfinished, error, disabled, onPreview, on
           <GitCommitHorizontal />
           Commit…
         </Button>
-      </div>
+      </PanelHeader>
       {unfinished && <p className="text-sm text-foreground">A {mergeName(unfinished.kind)} is in progress.</p>}
       {files.length === 0 ? (
         <p className="text-sm">No uncommitted changes.</p>
       ) : (
-        <ul aria-label="Changed files" className="divide-y divide-border/50 rounded-md border bg-card text-sm">
+        <ul aria-label="Changed files" className="-mx-1 divide-y divide-border/60 text-sm">
           {files.map((file) => (
-            <li key={file.path} className="flex items-center gap-2 px-2 py-0.5">
+            <li key={file.path} className="flex items-center gap-2 px-1 py-0.5">
               <ChangeBadge change={file.change} />
               <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground" title={file.path}>
                 {file.origPath && <span className="text-muted-foreground">{file.origPath} → </span>}
@@ -107,6 +112,6 @@ export function ChangesPanel({ files, unfinished, error, disabled, onPreview, on
           ))}
         </ul>
       )}
-    </section>
+    </Island>
   );
 }

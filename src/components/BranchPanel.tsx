@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { GitBranchPlus, Trash2, ArrowRightLeft } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Island, PanelHeader } from "@/components/ui/island";
 import type { BranchAction } from "@/lib/api";
 import { shortcutProps, withShortcut } from "@/lib/shortcuts";
 import { isEditable } from "@/lib/utils";
@@ -104,7 +105,8 @@ export function BranchPanel(props: Props) {
   const switchTo = (stash: boolean): BranchAction | null => (target ? { kind: "switch", name: target, stash } : null);
 
   return (
-    <section aria-label="Branches" className="flex w-full max-w-xl flex-col gap-2 text-sm text-foreground">
+    <Island aria-label="Branches" className="flex w-full max-w-xl flex-col gap-2 text-sm text-foreground">
+      <PanelHeader title="Branches" />
       <p className="text-xs text-muted-foreground">
         {head ? (
           <>
@@ -114,7 +116,7 @@ export function BranchPanel(props: Props) {
           "Not on a branch (detached HEAD)."
         )}
       </p>
-      {error && <p className="text-xs text-destructive">Couldn't read the branches: {error}</p>}
+      {error && <p className="text-xs text-status-error">Couldn't read the branches: {error}</p>}
       <div className="flex items-center gap-2">
         <label htmlFor={pickId} className="sr-only">
           Branch
@@ -178,7 +180,7 @@ export function BranchPanel(props: Props) {
         <div
           role="alertdialog"
           aria-label="Uncommitted changes"
-          className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2"
+          className="flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2"
         >
           <span className="mr-auto">
             <strong>{repoName}</strong> has uncommitted changes. Switch to{" "}
@@ -218,7 +220,7 @@ export function BranchPanel(props: Props) {
         <div
           role="alertdialog"
           aria-label="Confirm Delete"
-          className="flex items-center gap-2 rounded-md border bg-card px-3 py-2"
+          className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2"
         >
           <span className="mr-auto">
             Delete branch <strong className="font-mono">{prompt.name}</strong>? Only a merged branch is deleted.
@@ -231,6 +233,6 @@ export function BranchPanel(props: Props) {
           </Button>
         </div>
       )}
-    </section>
+    </Island>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CircleCheck, CircleX, Info, ListChecks, Play, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Island } from "@/components/ui/island";
 import {
   asksCommit,
   errorMessage,
@@ -206,10 +207,10 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
   }
 
   return (
-    <section aria-label="Setup" className="flex w-full max-w-2xl flex-col gap-4 self-start text-sm">
+    <Island aria-label="Setup" className="flex w-full max-w-2xl flex-col gap-4 self-start p-4 text-sm">
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-base font-semibold text-foreground">Set Up Folder</h1>
+          <h1 className="text-sm font-semibold text-foreground">Set Up Folder</h1>
           <p className="truncate font-mono text-xs" title={folder}>
             {folder}
           </p>
@@ -232,7 +233,7 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
         </Button>
       </div>
       {error && (
-        <p role="alert" className="rounded-md bg-destructive/10 px-2 py-1.5 text-destructive">
+        <p role="alert" className="rounded-lg bg-status-error/10 px-2 py-1.5 text-status-error">
           {error}
         </p>
       )}
@@ -240,7 +241,7 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
       {result && (
         <>
           {blocked && (
-            <p className="rounded-md bg-destructive/10 px-2 py-1.5 font-medium text-destructive">
+            <p className="rounded-lg bg-status-error/10 px-2 py-1.5 font-medium text-status-error">
               Setup can't run until the blocking problems below are fixed.
             </p>
           )}
@@ -265,7 +266,7 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
             </div>
           )}
           {facts && !blocked && (
-            <fieldset disabled={!answering} className="flex flex-col gap-2 rounded-md border border-border px-3 py-2">
+            <fieldset disabled={!answering} className="flex flex-col gap-2 rounded-lg border border-border px-3 py-2">
               <legend className="px-1 font-medium text-foreground">Questions</legend>
               {asksEnv && <Tick label="Add .env to .gitignore" checked={appendEnv} onChange={setAppendEnv} />}
               {asksMessage && facts.hasCommits && (
@@ -324,14 +325,14 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
             </div>
           )}
           {planError && (
-            <p role="alert" className="rounded-md bg-destructive/10 px-2 py-1.5 text-destructive">
+            <p role="alert" className="rounded-lg bg-status-error/10 px-2 py-1.5 text-status-error">
               {planError}
             </p>
           )}
           {stage.kind !== "questions" && <PlanView folder={folder} stage={stage} onRun={run} onBack={back} />}
         </>
       )}
-    </section>
+    </Island>
   );
 }
 
@@ -369,7 +370,7 @@ function PlanView({ folder, stage, onRun, onBack }: PlanViewProps) {
   }
 
   return (
-    <section aria-label="Setup plan" className="flex flex-col gap-2 rounded-md border border-border px-3 py-2">
+    <section aria-label="Setup plan" className="flex flex-col gap-2 rounded-lg bg-muted px-3 py-2">
       <h2 className="font-medium text-foreground">Plan</h2>
       {plan.length === 0 ? (
         <p>Nothing needs doing: running Setup only adds the folder to the Repo List.</p>
@@ -405,7 +406,7 @@ function PlanView({ folder, stage, onRun, onBack }: PlanViewProps) {
       )}
       {stage.kind === "running" && <p>Running…</p>}
       {done && !done.ok && (
-        <p role="alert" className="rounded-md bg-destructive/10 px-2 py-1.5 text-destructive">
+        <p role="alert" className="rounded-lg bg-status-error/10 px-2 py-1.5 text-status-error">
           Setup stopped at a step that failed. The folder was left as it is, with nothing undone: see the log.
         </p>
       )}
@@ -423,7 +424,7 @@ function PlanView({ folder, stage, onRun, onBack }: PlanViewProps) {
           )}
           {done.repo && <p className="text-xs">{done.repo.name} is now on the Repo List.</p>}
           {done.listError && (
-            <p className="text-xs text-destructive">It couldn't be added to the Repo List: {done.listError}</p>
+            <p className="text-xs text-status-error">It couldn't be added to the Repo List: {done.listError}</p>
           )}
         </div>
       )}
@@ -435,12 +436,12 @@ const LEVELS: Record<CheckLevel, { Icon: typeof Info; label: string; className: 
   ok: { Icon: CircleCheck, label: "OK", className: "text-level-ok" },
   info: { Icon: Info, label: "Info", className: "text-muted-foreground" },
   warn: { Icon: TriangleAlert, label: "Warning", className: "text-level-warn" },
-  error: { Icon: CircleX, label: "Error", className: "text-destructive" },
+  error: { Icon: CircleX, label: "Error", className: "text-status-error" },
 };
 
 function CheckList({ label, checks }: { label: string; checks: Check[] }) {
   return (
-    <ul aria-label={label} className="flex flex-col divide-y divide-border rounded-md border border-border">
+    <ul aria-label={label} className="flex flex-col divide-y divide-border/60 rounded-lg bg-muted">
       {checks.map((check, i) => {
         const { Icon, label: levelLabel, className } = LEVELS[check.level];
         return (
@@ -448,7 +449,7 @@ function CheckList({ label, checks }: { label: string; checks: Check[] }) {
             <Icon role="img" aria-label={levelLabel} className={cn("mt-0.5 size-4 shrink-0", className)} />
             <span className="min-w-0 flex-1 whitespace-pre-wrap text-foreground">{check.text}</span>
             {check.level === "error" && (
-              <span className="shrink-0 rounded bg-destructive/10 px-1.5 text-xs font-semibold text-destructive uppercase">
+              <span className="shrink-0 rounded bg-status-error/10 px-1.5 text-xs font-semibold text-status-error uppercase">
                 Blocking
               </span>
             )}

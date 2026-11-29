@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
+import { Island } from "@/components/ui/island";
 import type { LogEntry } from "@/lib/useActions";
 import { cn } from "@/lib/utils";
 
@@ -21,18 +22,22 @@ export function ActionLog({ entries }: { entries: LogEntry[] }) {
   }, [open, entries]);
 
   return (
-    <section className="border-t border-border">
+    <Island className="shrink-0 p-1">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-1 px-3 py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase hover:bg-accent"
+        className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-semibold text-foreground hover:bg-accent"
       >
-        {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+        {open ? (
+          <ChevronDown className="size-4 text-muted-foreground" />
+        ) : (
+          <ChevronRight className="size-4 text-muted-foreground" />
+        )}
         Log{entries.length > 0 && ` (${entries.length})`}
       </button>
       {open && (
-        <div role="log" aria-label="Action log" className="max-h-56 divide-y divide-border/50 overflow-y-auto px-3 pb-2 font-mono text-xs">
+        <div role="log" aria-label="Action log" className="max-h-56 divide-y divide-border/60 overflow-y-auto px-2 pb-1.5 font-mono text-xs">
           {entries.length === 0 && <p className="text-muted-foreground">No Actions run yet.</p>}
           {entries.map((entry) => (
             <div key={entry.id} className="py-1.5">
@@ -42,20 +47,20 @@ export function ActionLog({ entries }: { entries: LogEntry[] }) {
                 <span
                   className={cn(
                     "ml-auto",
-                    entry.state === "failed" && "text-destructive",
+                    entry.state === "failed" && "text-status-error",
                     (entry.state === "running" || entry.state === "skipped") && "text-muted-foreground",
                   )}
                 >
                   {entry.state === "running" ? "running…" : entry.state === "ok" ? "done" : entry.state}
                 </span>
               </p>
-              {entry.explanation && <p className="py-1 font-sans text-destructive">{entry.explanation}</p>}
+              {entry.explanation && <p className="py-1 font-sans text-status-error">{entry.explanation}</p>}
               {entry.output && <pre className="whitespace-pre-wrap text-muted-foreground">{entry.output}</pre>}
             </div>
           ))}
           <div ref={end} />
         </div>
       )}
-    </section>
+    </Island>
   );
 }

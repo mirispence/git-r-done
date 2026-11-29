@@ -14,6 +14,7 @@ import type {
   RepoSort,
   RepoStatus,
   PlannedStep,
+  Theme,
   SetupAnswers,
   SetupChecks,
   UnfinishedMerge,
@@ -77,6 +78,8 @@ type Backend = {
   sort?: RepoSort;
   /** Whether the window was left pinned on top; unpinned when unset. */
   pinned?: boolean;
+  /** The saved theme; System when unset. */
+  theme?: Theme;
   /** Local branches per path; unlisted paths have just main. Creating and deleting change them. */
   branches?: Record<string, string[]>;
   /** How each History Action ends per path; unlisted ones succeed with no output. `changes` replaces the Repo's changed files. */
@@ -235,6 +238,7 @@ export function backend({
   skipStopsAt = {},
   sort = "lastUsed",
   pinned = false,
+  theme = "system",
   branches = {},
   history = {},
   pr = {},
@@ -244,7 +248,7 @@ export function backend({
   setupRun = {},
 }: Backend = {}) {
   launchPath = launch ?? null;
-  const state = { repos, scanRoots, excluded, found, changes, unfinished, sort, pinned, branches };
+  const state = { repos, scanRoots, excluded, found, changes, unfinished, sort, pinned, theme, branches };
   const branchesOf = (path: string) => state.branches[path] ?? ["main"];
   const branchAction = (path: string, action: BranchAction) => {
     if (action.kind === "create") state.branches[path] = [...branchesOf(path), action.name].sort();
@@ -337,6 +341,11 @@ export function backend({
         return state.sort;
       case "set_repo_sort":
         state.sort = (args as unknown as { sort: RepoSort }).sort;
+        return;
+      case "theme":
+        return state.theme;
+      case "set_theme":
+        state.theme = (args as unknown as { theme: Theme }).theme;
         return;
       case "pinned":
         return state.pinned;

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { GitBranchPlus, GitPullRequestArrow, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Island, PanelHeader } from "@/components/ui/island";
 import { prLink, type ActionRun, type PrAction } from "@/lib/api";
 
 /** Stands in for the link when gh opened the PR but printed none. */
@@ -120,16 +121,15 @@ export function PrPanel(props: Props) {
     "h-8 min-w-0 rounded-md border bg-background px-2 font-mono text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
   return (
-    <section aria-label="Pull Requests" className="flex w-full max-w-xl flex-col gap-2 text-sm text-foreground">
-      <div className="flex items-baseline gap-2">
-        <h2 className="mr-auto text-xs font-semibold tracking-wide text-muted-foreground uppercase">Pull Requests</h2>
+    <Island aria-label="Pull Requests" className="flex w-full max-w-xl flex-col gap-2 text-sm text-foreground">
+      <PanelHeader title="Pull requests">
         {mainBranch && (
           <span className="text-xs text-muted-foreground">
             Main Branch <strong className="font-mono text-foreground">{mainBranch}</strong>
           </span>
         )}
-      </div>
-      {error && <p className="text-xs text-destructive">Couldn't read the Main Branch: {error}</p>}
+      </PanelHeader>
+      {error && <p className="text-xs text-status-error">Couldn't read the Main Branch: {error}</p>}
       {known && !error && !mainBranch && (
         <p className="text-xs text-muted-foreground">
           This Repo has no Main Branch: its remote names no default, and there is no main or master branch.
@@ -185,7 +185,7 @@ export function PrPanel(props: Props) {
         <div
           role="alertdialog"
           aria-label="Uncommitted changes"
-          className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2"
+          className="flex flex-wrap items-center gap-2 rounded-lg bg-muted px-3 py-2"
         >
           <span className="mr-auto text-xs">
             There are uncommitted changes. Switching to <strong className="font-mono">{mainBranch}</strong> takes them
@@ -203,7 +203,7 @@ export function PrPanel(props: Props) {
       {draft && (
         <form
           aria-label="Open PR"
-          className="flex flex-col gap-2 rounded-md border bg-card px-3 py-2"
+          className="flex flex-col gap-2 rounded-lg bg-muted px-3 py-2"
           onSubmit={onOpen}
         >
           <p className="text-xs text-muted-foreground">
@@ -249,6 +249,6 @@ export function PrPanel(props: Props) {
           {copied && <span className="text-muted-foreground"> (copied)</span>}
         </p>
       )}
-    </section>
+    </Island>
   );
 }
