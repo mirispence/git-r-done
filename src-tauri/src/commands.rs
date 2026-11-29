@@ -349,3 +349,10 @@ pub async fn run_pr_action(
     let _busy = start_action(&path, true, &list, &busy)?;
     Ok(blocking(move || pr_flow::run_pr_action(Path::new(&path), &action)).await??)
 }
+
+/// The path the app was launched with, once: a later call returns `None`
+/// until another launch hands one over.
+#[tauri::command]
+pub fn take_launch_path(launch: tauri::State<'_, crate::launch::LaunchPath>) -> Option<String> {
+    launch.lock().expect("launch path lock").take()
+}

@@ -1,5 +1,6 @@
 // Typed wrappers for the Rust commands in src-tauri/src/commands.rs.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
 export type Repo = {
@@ -271,6 +272,16 @@ export function runPrAction(path: string, action: PrAction): Promise<ActionRun[]
 export function prLink(output: string): string | null {
   const links = output.match(/https:\/\/\S+/g);
   return links ? links[links.length - 1] : null;
+}
+
+/** The folder the app was launched with (`git-r-done <path>`), once; null if none is waiting. */
+export function takeLaunchPath(): Promise<string | null> {
+  return invoke<string | null>("take_launch_path");
+}
+
+/** Calls `handler` whenever another launch hands the running window a path to take. */
+export function onLaunchPath(handler: () => void): Promise<() => void> {
+  return listen("launch-path", handler);
 }
 
 /** Opens the folder picker; null when cancelled. */

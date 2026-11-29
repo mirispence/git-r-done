@@ -7,14 +7,16 @@ pub mod changes;
 pub mod commands;
 pub mod git;
 pub mod history;
+pub mod launch;
 pub mod pr_flow;
 pub mod repo_list;
 pub mod repo_status;
 pub mod scan;
 
+use std::path::Path;
 use std::sync::Mutex;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 /// `%APPDATA%\git-r-done\state.json` on Windows.
 fn state_file(app: &tauri::App) -> tauri::Result<std::path::PathBuf> {
@@ -24,11 +26,27 @@ fn state_file(app: &tauri::App) -> tauri::Result<std::path::PathBuf> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Registered first, so a second copy hands over its path and exits
+        // before anything else starts.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let path = launch::launch_path(args, Path::new(&cwd));
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            if path.is_some() {
+                *app.state::<launch::LaunchPath>().lock().expect("launch path lock") = path;
+                let _ = app.emit(launch::LAUNCH_EVENT, ());
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let list = repo_list::RepoList::load_or_reset(&state_file(app)?)?;
             app.manage::<commands::AppRepoList>(Mutex::new(list));
             app.manage::<commands::BusyRepos>(Mutex::default());
+            let cwd = std::env::current_dir().unwrap_or_default();
+            app.manage::<launch::LaunchPath>(Mutex::new(launch::launch_path(std::env::args(), &cwd)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -56,6 +74,7 @@ pub fn run() {
             commands::pr_info,
             commands::pr_action_commands,
             commands::run_pr_action,
+            commands::take_launch_path,
         ])
         .run(tauri::generate_context!())
         .expect("error while running git-r-done");

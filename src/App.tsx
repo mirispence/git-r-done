@@ -30,12 +30,14 @@ import {
   getSettings,
   historyActionCommands,
   listRepos,
+  onLaunchPath,
   pickFolder,
   prActionCommands,
   removeRepo,
   removeScanRoot,
   rescan,
   setRepoSort,
+  takeLaunchPath,
   unexcludeRepo,
   type Action,
   type BranchAction,
@@ -150,12 +152,34 @@ export default function App() {
     const unlisten = getCurrentWindow().onFocusChanged(({ payload: focused }) => {
       if (focused) refresh();
     });
+    // Listening first, so a launch that lands meanwhile isn't missed.
+    const unlistenLaunch = onLaunchPath(openLaunchPath);
+    unlistenLaunch.then(openLaunchPath);
     return () => {
       unlisten.then((stop) => stop());
+      unlistenLaunch.then((stop) => stop());
     };
     // Runs once: everything it calls only uses state setters and refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /**
+   * Selects the folder git-r-done was launched with, adding it to the list
+   * if needed. Takes the path, so each launch is handled once.
+   */
+  function openLaunchPath() {
+    run(async () => {
+      const path = await takeLaunchPath();
+      if (!path) return;
+      try {
+        const repo = await addRepo(path);
+        await showList(listRepos);
+        select(repo.path);
+      } catch (e) {
+        throw new Error(`git-r-done was started with ${path}, which it can't open: ${errorMessage(e)}`);
+      }
+    });
+  }
 
   async function onAddRepo() {
     const folder = await pickFolder("Add Repo");
