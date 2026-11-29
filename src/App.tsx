@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   CloudDownload,
@@ -16,26 +16,30 @@ import { ActionPanel } from "@/components/ActionPanel";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { CommitDialog } from "@/components/CommitDialog";
 import { Button } from "@/components/ui/button";
-import { RepoList } from "@/components/RepoList";
+import { RepoList, RepoListControls } from "@/components/RepoList";
 import { SettingsView } from "@/components/SettingsView";
 import {
   addRepo,
   addScanRoot,
   errorMessage,
+  getRepoSort,
   getSettings,
   listRepos,
   pickFolder,
   removeRepo,
   removeScanRoot,
   rescan,
+  setRepoSort,
   unexcludeRepo,
   type Action,
   type FileAction,
   type Repo,
+  type RepoSort,
   type Settings,
 } from "@/lib/api";
 import { useActions } from "@/lib/useActions";
 import { useChanges, useFileActionCommands } from "@/lib/useChanges";
+import { filterRepos, sortRepos } from "@/lib/repoSort";
 import { isMissing, useRepoStatuses } from "@/lib/useRepoStatuses";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +50,12 @@ export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { statuses, refreshStatus } = useRepoStatuses(repos);
+  const [sort, setSort] = useState<RepoSort>("lastUsed");
+  /** The type-to-filter text; not saved. */
+  const [filter, setFilter] = useState("");
+  /** Whether the user has picked a sort, so the saved one arriving late doesn't undo it. */
+  const sortPicked = useRef(false);
+  const shown = useMemo(() => filterRepos(sortRepos(repos, statuses, sort), filter), [repos, statuses, sort, filter]);
   const actions = useActions(refreshStatus);
   /** The Action under the pointer or focus, for the Command Preview. */
   const [hovered, setHovered] = useState<Action | null>(null);
@@ -93,6 +103,10 @@ export default function App() {
   }
 
   useEffect(() => {
+    run(async () => {
+      const saved = await getRepoSort();
+      if (!sortPicked.current) setSort(saved);
+    });
     // Show the saved list at once, then add whatever the Scan Roots now hold.
     run(async () => {
       await showList(listRepos);
@@ -125,6 +139,12 @@ export default function App() {
       await showList(() => addScanRoot(folder));
       if (showSettings) setSettings(await getSettings());
     });
+  }
+
+  function onSort(next: RepoSort) {
+    sortPicked.current = true;
+    setSort(next);
+    run(() => setRepoSort(next));
   }
 
   function onRescan() {
@@ -257,7 +277,11 @@ export default function App() {
             {error}
           </p>
         )}
-        <RepoList repos={repos} statuses={statuses} selected={selected} onSelect={select} />
+        <RepoListControls sort={sort} onSort={onSort} filter={filter} onFilter={setFilter} />
+        {repos.length > 0 && shown.length === 0 && (
+          <p className="px-3 text-xs text-muted-foreground">No Repo names match “{filter.trim()}”.</p>
+        )}
+        <RepoList repos={shown} statuses={statuses} selected={selected} onSelect={select} />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="relative flex min-h-0 flex-1 flex-col">

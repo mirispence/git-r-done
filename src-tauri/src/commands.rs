@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::actions::{self, Action, ActionRun};
 use crate::changes::{self, ChangedFile, FileAction, UnfinishedMerge};
 use crate::git::GitError;
-use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, Settings, StateError};
+use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, RepoSort, Settings, StateError};
 use crate::repo_status::{RepoStatus, StatusError, read_status};
 use crate::scan::{find_repos, find_repos_under, is_repo_root};
 
@@ -137,6 +137,18 @@ pub fn remove_scan_root(path: String, list: ListState<'_>) -> Result<Settings, U
     let mut list = lock(&list);
     list.remove_scan_root(&path)?;
     Ok(list.settings())
+}
+
+/// How the Repo List is ordered.
+#[tauri::command]
+pub fn repo_sort(list: ListState<'_>) -> RepoSort {
+    lock(&list).sort()
+}
+
+/// Saves how the Repo List is ordered.
+#[tauri::command]
+pub fn set_repo_sort(sort: RepoSort, list: ListState<'_>) -> Result<(), UiError> {
+    Ok(lock(&list).set_sort(sort)?)
 }
 
 /// Reads one Repo's Repo Status, or reports it Missing, on its own worker

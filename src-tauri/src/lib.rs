@@ -37,6 +37,8 @@ pub fn run() {
             commands::settings,
             commands::unexclude_repo,
             commands::remove_scan_root,
+            commands::repo_sort,
+            commands::set_repo_sort,
             commands::repo_status,
             commands::action_commands,
             commands::run_action,

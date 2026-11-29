@@ -1,7 +1,7 @@
 // Stand-ins for the Tauri APIs (mocked in setup.ts) and a fake back end.
 import { vi } from "vitest";
 
-import type { ChangedFile, FileAction, MergeKind, Repo, RepoStatus, UnfinishedMerge } from "@/lib/api";
+import type { ChangedFile, FileAction, MergeKind, Repo, RepoSort, RepoStatus, UnfinishedMerge } from "@/lib/api";
 
 export const invoke = vi.fn();
 export const open = vi.fn();
@@ -38,6 +38,8 @@ type Backend = {
   changes?: Record<string, ChangedFile[]>;
   /** The Unfinished Merge per path; unlisted paths have none. Finishing or aborting ends it. */
   unfinished?: Record<string, UnfinishedMerge>;
+  /** The saved sort; Last Used when unset. */
+  sort?: RepoSort;
 };
 
 /** The fake's Command Preview for each Action. */
@@ -79,9 +81,10 @@ export function backend({
   found = {},
   changes = {},
   unfinished = {},
+  sort = "lastUsed",
 }: Backend = {}) {
-  const state = { repos, scanRoots, excluded, found, changes, unfinished };
-  const listed = () => state.repos.map(({ path, name }) => ({ path, name }));
+  const state = { repos, scanRoots, excluded, found, changes, unfinished, sort };
+  const listed = () => state.repos.map(({ path, name, lastUsed }) => ({ path, name, lastUsed }));
   const settings = () => ({ scanRoots: [...state.scanRoots], excluded: [...state.excluded] });
   const scan = (root: string) => {
     for (const repo of state.found[root] ?? []) {
@@ -139,6 +142,11 @@ export function backend({
         state.scanRoots = state.scanRoots.filter((r) => r !== path);
         state.excluded = state.excluded.filter((e) => state.scanRoots.some((root) => isUnder(e, root)));
         return settings();
+      case "repo_sort":
+        return state.sort;
+      case "set_repo_sort":
+        state.sort = (args as unknown as { sort: RepoSort }).sort;
+        return;
       case "repo_status": {
         if (state.repos.find((r) => r.path === path)?.missing) {
           throw { kind: "missing", message: `${path} is gone or is no longer a git repository` };

@@ -17,6 +17,9 @@ pub struct RepoStatus {
     pub dirty: bool,
     /// Ahead/behind counts; `None` when the branch has no upstream.
     pub upstream: Option<Upstream>,
+    /// When HEAD was committed, in milliseconds since the Unix epoch; `None`
+    /// before the first commit.
+    pub last_commit: Option<u64>,
 }
 
 /// What HEAD points at.
@@ -53,10 +56,18 @@ pub fn read_status(root: &Path) -> Result<RepoStatus, StatusError> {
         return Err(StatusError::Missing { path: root.display().to_string() });
     }
     let output = git::run(root, &["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=normal"])?;
-    Ok(parse_status(&output))
+    let mut status = parse_status(&output);
+    if !output.lines().any(|l| l == "# branch.oid (initial)") {
+        // Only the most-recent-commit sort uses this, so failing to read it
+        // leaves it unknown rather than failing the whole Repo Status.
+        let seconds = git::run(root, &["--no-optional-locks", "log", "-1", "--format=%ct", "HEAD"]).ok();
+        status.last_commit = seconds.and_then(|s| s.trim().parse::<u64>().ok()).map(|s| s * 1000);
+    }
+    Ok(status)
 }
 
-/// Parses `git status --porcelain=v2 --branch` output.
+/// Parses `git status --porcelain=v2 --branch` output; `last_commit` is left
+/// for the caller, as status doesn't report it.
 pub fn parse_status(output: &str) -> RepoStatus {
     let mut branch = None;
     let mut commit = String::new();
@@ -79,7 +90,7 @@ pub fn parse_status(output: &str) -> RepoStatus {
         Some(name) => Head::Branch { name },
         None => Head::Detached { commit },
     };
-    RepoStatus { head, dirty, upstream }
+    RepoStatus { head, dirty, upstream, last_commit: None }
 }
 
 /// `+2 -1` → ahead 2, behind 1.
@@ -109,6 +120,7 @@ mod tests {
                 head: Head::Branch { name: "main".into() },
                 dirty: false,
                 upstream: Some(Upstream { ahead: 2, behind: 1 }),
+                last_commit: None,
             }
         );
     }

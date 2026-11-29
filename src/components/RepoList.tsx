@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
-import type { Repo } from "@/lib/api";
+import type { Repo, RepoSort } from "@/lib/api";
+import { SORT_LABELS } from "@/lib/repoSort";
 import { isMissing, type StatusEntry } from "@/lib/useRepoStatuses";
 
 type Props = {
@@ -8,6 +9,39 @@ type Props = {
   selected: string | null;
   onSelect: (path: string) => void;
 };
+
+const field =
+  "h-7 min-w-0 rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+
+type ControlsProps = {
+  sort: RepoSort;
+  onSort: (sort: RepoSort) => void;
+  filter: string;
+  onFilter: (text: string) => void;
+};
+
+/** The sort dropdown and the type-to-filter box above the Repo List. */
+export function RepoListControls({ sort, onSort, filter, onFilter }: ControlsProps) {
+  return (
+    <div className="flex flex-col gap-1.5 px-3 pb-2">
+      <input
+        type="search"
+        aria-label="Filter Repos"
+        placeholder="Filter by name…"
+        value={filter}
+        onChange={(e) => onFilter(e.target.value)}
+        className={field}
+      />
+      <select aria-label="Sort Repos" value={sort} onChange={(e) => onSort(e.target.value as RepoSort)} className={field}>
+        {Object.entries(SORT_LABELS).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
 
 /** The Repo List in the sidebar, each row showing its Repo Status. */
 export function RepoList({ repos, statuses, selected, onSelect }: Props) {
