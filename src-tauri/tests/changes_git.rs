@@ -439,6 +439,54 @@ fn aborting_a_cherry_pick_puts_the_branch_back() {
 }
 
 #[test]
+fn skipping_a_cherry_pick_drops_that_commit_and_carries_on_with_the_queue() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    let side = conflicting_side(&dir);
+    // A second commit on `side` that applies cleanly, queued after the conflicting one.
+    git(&dir, &["checkout", "-q", "side"]);
+    write(&dir, "queued.txt", "queued");
+    git(&dir, &["add", "queued.txt"]);
+    git(&dir, &["commit", "-q", "-m", "Queued change"]);
+    git(&dir, &["checkout", "-q", "main"]);
+    assert!(!git_status(&dir, &["cherry-pick", &format!("{side}~1..side")]));
+    assert!(unfinished_merge(&dir).unwrap().unwrap().queued);
+    // Resolved by keeping main's contents: nothing is left to commit.
+    git(&dir, &["checkout", "--ours", "kept.txt"]);
+    git(&dir, &["add", "kept.txt"]);
+    assert_eq!(list_changes(&dir).unwrap(), vec![]);
+
+    run(&dir, &FileAction::Skip { merge: MergeKind::CherryPick });
+
+    assert_eq!(unfinished_merge(&dir).unwrap(), None);
+    assert_eq!(git(&dir, &["log", "-2", "--format=%s"]), "Queued change
+Main change
+");
+    assert_eq!(std::fs::read_to_string(dir.join("kept.txt")).unwrap(), "main");
+}
+
+#[test]
+fn skipping_is_refused_for_a_merge_or_unless_that_kind_is_under_way() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    let side = conflicting_side(&dir);
+
+    let err = run_file_action(&dir, &FileAction::Skip { merge: MergeKind::CherryPick }).unwrap_err();
+    assert!(err.to_string().contains("No cherry-pick is in progress"), "{err}");
+
+    assert!(!git_status(&dir, &["cherry-pick", &side]));
+    let err = run_file_action(&dir, &FileAction::Skip { merge: MergeKind::Revert }).unwrap_err();
+    assert!(err.to_string().contains("No revert is in progress"), "{err}");
+    git(&dir, &["cherry-pick", "--abort"]);
+
+    assert!(!git_status(&dir, &["merge", "side"]));
+    let err = run_file_action(&dir, &FileAction::Skip { merge: MergeKind::Merge }).unwrap_err();
+    assert!(err.to_string().contains("no commit to skip"), "{err}");
+    assert!(FileAction::Skip { merge: MergeKind::Merge }.validate().is_err());
+    assert_eq!(unfinished_merge(&dir).unwrap().unwrap().kind, MergeKind::Merge, "the merge is left as it was");
+}
+
+#[test]
 fn finishing_and_aborting_show_their_exact_command_lines() {
     assert_eq!(
         finish(MergeKind::Merge, &["a.txt", "my notes.md"], "Merge it").command_lines(),
@@ -446,6 +494,7 @@ fn finishing_and_aborting_show_their_exact_command_lines() {
     );
     assert_eq!(finish(MergeKind::Revert, &[], "x").command_lines(), vec!["git commit -m x"]);
     assert_eq!(FileAction::Abort { merge: MergeKind::CherryPick }.command_lines(), vec!["git cherry-pick --abort"]);
+    assert_eq!(FileAction::Skip { merge: MergeKind::Revert }.command_lines(), vec!["git revert --skip"]);
     assert!(finish(MergeKind::Merge, &[], " ").validate().is_err());
     assert!(finish(MergeKind::Merge, &[], "ok").validate().is_ok(), "nothing may be left to stage");
 }

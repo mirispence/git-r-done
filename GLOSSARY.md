@@ -45,7 +45,7 @@ The text recorded with a commit.
 _Avoid_: Comment
 
 **Unfinished Merge**:
-A merge, cherry-pick or revert that git has started but not yet committed, usually because of conflicts. Committing finishes it, taking every changed file; aborting abandons it.
+A merge, cherry-pick or revert that git has started but not yet committed, usually because of conflicts. Committing finishes it, taking every changed file; aborting abandons it. A cherry-pick or revert can also skip the commit under way: it is not applied, and any commits queued after it carry on.
 _Avoid_: Operation, in-progress state
 
 **Main Branch**:

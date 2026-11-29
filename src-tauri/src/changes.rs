@@ -55,6 +55,10 @@ pub enum FileAction {
     Finish { merge: MergeKind, stage: Vec<String>, message: String, queued: bool },
     /// Abandons the Unfinished Merge of this kind, putting the branch back.
     Abort { merge: MergeKind },
+    /// Skips the commit under way in a cherry-pick or revert of this kind: it
+    /// is not applied, and any commits queued after it carry on. A merge has
+    /// no commit to skip.
+    Skip { merge: MergeKind },
 }
 
 impl FileAction {
@@ -75,6 +79,9 @@ impl FileAction {
             && !untracked.iter().all(|u| paths.contains(u))
         {
             return Err("An untracked file to add is not one of the files to commit.");
+        }
+        if let FileAction::Skip { merge: MergeKind::Merge } = self {
+            return Err("A merge has no commit to skip.");
         }
         Ok(())
     }
@@ -112,6 +119,7 @@ impl FileAction {
                 steps
             }
             FileAction::Abort { merge } => vec![vec![merge.name().into(), "--abort".into()]],
+            FileAction::Skip { merge } => vec![vec![merge.name().into(), "--skip".into()]],
         }
     }
 
@@ -137,7 +145,10 @@ pub fn run_file_action(root: &Path, action: &FileAction) -> Result<Vec<ActionRun
                  Nothing was changed. Commit again to finish the {name} with every changed file."
             ));
         }
-        (FileAction::Finish { merge, .. } | FileAction::Abort { merge }, u) if u.as_ref().map(|u| u.kind) != Some(*merge) => {
+        (FileAction::Skip { merge: MergeKind::Merge }, _) => {
+            return refuse("A merge has no commit to skip. Nothing was changed.".into());
+        }
+        (FileAction::Finish { merge, .. } | FileAction::Abort { merge } | FileAction::Skip { merge }, u) if u.as_ref().map(|u| u.kind) != Some(*merge) => {
             return refuse(format!("No {} is in progress. Nothing was changed.", merge.name()));
         }
         (FileAction::Finish { merge, queued, .. }, Some(u)) => {

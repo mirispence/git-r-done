@@ -401,6 +401,88 @@ describe("Commit dialog during an Unfinished Merge", () => {
     await vi.waitFor(() => expect(message()).toHaveValue("Second pick"));
   });
 
+  it("offers no Skip during a merge", async () => {
+    const dialog = await openFinishDialog();
+
+    expect(within(dialog).queryByRole("button", { name: /skip/i })).not.toBeInTheDocument();
+  });
+
+  it("skips the commit under way only once confirmed, saying queued commits carry on", async () => {
+    const dialog = await openFinishDialog(MERGE_FILES, "cherryPick", true);
+
+    const skip = within(dialog).getByRole("button", { name: "Skip this commit…" });
+    await userEvent.hover(skip);
+    await vi.waitFor(() => expect(preview()).toHaveTextContent("$ git cherry-pick --skip"));
+    await userEvent.click(skip);
+    const confirm = within(dialog).getByRole("alertdialog", { name: "Confirm Skip" });
+    expect(confirm).toHaveTextContent(/won't be applied/i);
+    expect(confirm).toHaveTextContent(/the commits queued after it carry on/i);
+    expect(callArgs("run_file_action")).toEqual([]);
+
+    await userEvent.click(within(confirm).getByRole("button", { name: "No" }));
+    expect(within(dialog).queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(callArgs("run_file_action")).toEqual([]);
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Skip this commit…" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: /yes, skip/i }));
+
+    expect(callArgs("run_file_action")).toEqual([{ path: ALPHA.path, action: { kind: "skip", merge: "cherryPick" } }]);
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Commit" })).not.toBeInTheDocument());
+    await userEvent.click(screen.getByRole("button", { name: /^log/i }));
+    expect(screen.getByRole("log", { name: "Action log" })).toHaveTextContent("$ git cherry-pick --skip");
+  });
+
+  it("says skipping a lone commit ends the revert", async () => {
+    const dialog = await openFinishDialog(MERGE_FILES, "revert");
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Skip this commit…" }));
+
+    expect(within(dialog).getByRole("alertdialog", { name: "Confirm Skip" })).toHaveTextContent(/ends the revert/i);
+  });
+
+  it("points to Skip when nothing is left to commit, rather than letting Commit fail", async () => {
+    const dialog = await openFinishDialog([], "cherryPick", true);
+
+    expect(dialog).toHaveTextContent(/nothing is left to commit/i);
+    expect(dialog).toHaveTextContent(/skip this commit to carry on with the commits queued after it/i);
+    expect(within(dialog).getByRole("button", { name: "Commit" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Commit & Push" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Skip this commit…" })).toBeEnabled();
+  });
+
+  it("still finishes a merge with nothing left to commit, as git records the merge", async () => {
+    const dialog = await openFinishDialog([]);
+
+    expect(dialog).not.toHaveTextContent(/nothing is left to commit/i);
+    expect(within(dialog).getByRole("button", { name: "Commit" })).toBeEnabled();
+  });
+
+  it("starts afresh with the next queued commit when skipping stops at its conflict", async () => {
+    backend({
+      repos: [ALPHA],
+      changes: { [ALPHA.path]: [] },
+      unfinished: { [ALPHA.path]: { kind: "cherryPick", commit: "aaa111", message: "First pick", queued: true } },
+      skipStopsAt: {
+        [ALPHA.path]: {
+          unfinished: { kind: "cherryPick", commit: "bbb222", message: "Second pick", queued: false },
+          files: [changed("other.ts", "conflicted")],
+        },
+      },
+    });
+    render(<App />);
+    await userEvent.click(within(await row("alpha")).getByRole("button"));
+    await userEvent.click(await screen.findByRole("button", { name: "Commit…" }));
+    const dialog = () => screen.getByRole("dialog", { name: "Commit" });
+
+    await userEvent.click(within(dialog()).getByRole("button", { name: "Skip this commit…" }));
+    await userEvent.click(within(dialog()).getByRole("button", { name: /yes, skip/i }));
+
+    await vi.waitFor(() =>
+      expect(within(dialog()).getByRole("textbox", { name: "Commit Message" })).toHaveValue("Second pick"),
+    );
+    expect(dialog()).toHaveTextContent(/other\.ts is still conflicted/i);
+  });
+
   it("aborts only once confirmed", async () => {
     const dialog = await openFinishDialog(MERGE_FILES, "revert");
 

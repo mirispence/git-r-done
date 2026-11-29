@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { ArrowUpFromLine, GitCommitHorizontal, GitPullRequestArrow, OctagonX } from "lucide-react";
+import { ArrowUpFromLine, GitCommitHorizontal, GitPullRequestArrow, OctagonX, SkipForward } from "lucide-react";
 
 import { ChangeBadge } from "@/components/ChangesPanel";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ type Props = {
   onDraft: (commit: FileAction | null) => void;
   /** Whether Commit & Push is under the pointer or focus, so the preview adds the push. */
   onPreviewPush: (push: boolean) => void;
-  /** An Action under the pointer or focus other than the commit (Abort), for the Command Preview. */
+  /** An Action under the pointer or focus other than the commit (Abort, Skip), for the Command Preview. */
   onPreview: (action: FileAction | null) => void;
   /** Whether a PR can follow the commit: the Repo is on a Task Branch. */
   canOpenPr: boolean;
@@ -25,6 +25,8 @@ type Props = {
   onSubmit: (commit: FileAction, then: AfterCommit) => void;
   /** Abandons the Unfinished Merge, once the user has confirmed. */
   onAbort: (abort: FileAction) => void;
+  /** Skips the commit under way in a cherry-pick or revert, once the user has confirmed. */
+  onSkip: (skip: FileAction) => void;
   onCancel: () => void;
 };
 
@@ -38,17 +40,32 @@ const tickedAtFirst = (file: ChangedFile) => file.change !== "conflicted";
  * Commits some of a Repo's changed files: all but conflicted ones ticked to
  * start with, untick one to leave it out. During an Unfinished Merge it
  * finishes that instead: git commits every file then, so none can be left
- * out, and conflicted ones must be resolved first. Commit & Push asks before
+ * out, and conflicted ones must be resolved first. A cherry-pick or revert can
+ * instead skip the commit under way, which it must when nothing is left to
+ * commit. Commit & Push asks before
  * pushing once the commit is in; Commit, Push & Open PR opens the PR form
  * once the commit is in, where the push and PR run.
  */
 export function CommitDialog(props: Props) {
-  const { repoName, files, unfinished, busy, canOpenPr, onDraft, onPreviewPush, onPreview, onSubmit, onAbort, onCancel } =
-    props;
+  const {
+    repoName,
+    files,
+    unfinished,
+    busy,
+    canOpenPr,
+    onDraft,
+    onPreviewPush,
+    onPreview,
+    onSubmit,
+    onAbort,
+    onSkip,
+    onCancel,
+  } = props;
   /** Files whose tick the user flipped. Kept by path, so a file that turns up later starts like the rest. */
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState(unfinished?.message ?? "");
-  const [confirmingAbort, setConfirmingAbort] = useState(false);
+  /** Which way out of the Unfinished Merge awaits the user's yes. */
+  const [confirming, setConfirming] = useState<"abort" | "skip" | null>(null);
   const messageId = useId();
 
   const isTicked = (file: ChangedFile) => unfinished !== null || tickedAtFirst(file) !== flipped.has(file.path);
@@ -64,13 +81,19 @@ export function CommitDialog(props: Props) {
   });
   /** A file still conflicted during an Unfinished Merge, which blocks finishing it. */
   const conflicted = unfinished ? files.find((f) => f.change === "conflicted") : undefined;
+  /**
+   * A cherry-pick or revert whose conflicts were resolved by keeping the
+   * branch as it was: git won't commit nothing, so it can only be skipped.
+   * (A merge commit records the merge even with no changes.)
+   */
+  const nothingToCommit = !!unfinished && unfinished.kind !== "merge" && files.length === 0;
   const hasMessage = message.trim() !== "";
 
   let commit: FileAction | null = null;
   if (unfinished) {
     // A staged rename's old path is gone from the index and the folder, so only new paths are staged.
     const stage = files.filter((f) => f.unstaged).map((f) => f.path);
-    if (hasMessage && !conflicted) {
+    if (hasMessage && !conflicted && !nothingToCommit) {
       commit = { kind: "finish", merge: unfinished.kind, stage, message, queued: unfinished.queued };
     }
   } else if (ticked.length > 0 && hasMessage && !clash) {
@@ -103,6 +126,14 @@ export function CommitDialog(props: Props) {
   const name = unfinished && mergeName(unfinished.kind);
   const abort: FileAction | null = unfinished && { kind: "abort", merge: unfinished.kind };
   const abortPreview = previewWhilePointed(onPreview, abort, null);
+  const skip: FileAction | null =
+    unfinished && unfinished.kind !== "merge" ? { kind: "skip", merge: unfinished.kind } : null;
+  const skipPreview = previewWhilePointed(onPreview, skip, null);
+  /** Opens or closes a confirmation. The button clicked goes away now, so it won't report leaving. */
+  const confirm = (which: "abort" | "skip" | null) => {
+    onPreview(null);
+    setConfirming(which);
+  };
 
   return (
     <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/70 p-6 backdrop-blur-xs">
@@ -146,6 +177,12 @@ export function CommitDialog(props: Props) {
             rename would take it too: tick both, or neither.
           </p>
         )}
+        {nothingToCommit && (
+          <p className="text-xs text-destructive">
+            Nothing is left to commit: the conflicts were resolved by keeping the branch as it was. Skip this commit to
+            {unfinished?.queued ? " carry on with the commits queued after it" : ` end the ${name}`}.
+          </p>
+        )}
         {conflicted && (
           <p className="text-xs text-destructive">
             {conflicted.path} is still conflicted. Resolve the conflict and stage the file before finishing the{" "}
@@ -163,24 +200,30 @@ export function CommitDialog(props: Props) {
           onChange={(e) => setMessage(e.target.value)}
           className="resize-y rounded-md border bg-background px-2 py-1.5 font-mono text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         />
-        {confirmingAbort && abort ? (
+        {confirming === "abort" && abort ? (
           <div role="alertdialog" aria-label="Confirm Abort" className="flex items-center justify-end gap-2">
             <span className="mr-auto text-xs">
               Abort the {name}? Its changes, and any conflicts you resolved, are thrown away
               {unfinished?.queued && `, along with every queued commit`}.
             </span>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                // Yes, abort goes away now, so it won't report leaving.
-                onPreview(null);
-                setConfirmingAbort(false);
-              }}
-            >
+            <Button variant="ghost" onClick={() => confirm(null)}>
               No
             </Button>
             <Button variant="destructive" disabled={busy} onClick={() => onAbort(abort)} {...abortPreview}>
               Yes, abort
+            </Button>
+          </div>
+        ) : confirming === "skip" && skip ? (
+          <div role="alertdialog" aria-label="Confirm Skip" className="flex items-center justify-end gap-2">
+            <span className="mr-auto text-xs">
+              Skip this commit? It won't be applied, and any of its changes you kept are thrown away
+              {unfinished?.queued ? "; the commits queued after it carry on" : `; that ends the ${name}`}.
+            </span>
+            <Button variant="ghost" onClick={() => confirm(null)}>
+              No
+            </Button>
+            <Button disabled={busy} onClick={() => onSkip(skip)} {...skipPreview}>
+              Yes, skip
             </Button>
           </div>
         ) : (
@@ -190,15 +233,22 @@ export function CommitDialog(props: Props) {
                 variant="ghost"
                 className="mr-auto text-destructive"
                 disabled={busy}
-                onClick={() => {
-                  // This button goes away now, so it won't report leaving.
-                  onPreview(null);
-                  setConfirmingAbort(true);
-                }}
+                onClick={() => confirm("abort")}
                 {...abortPreview}
               >
                 <OctagonX />
                 Abort {name}…
+              </Button>
+            )}
+            {skip && (
+              <Button
+                variant={nothingToCommit ? "default" : "ghost"}
+                disabled={busy}
+                onClick={() => confirm("skip")}
+                {...skipPreview}
+              >
+                <SkipForward />
+                Skip this commit…
               </Button>
             )}
             <Button variant="ghost" onClick={onCancel}>
