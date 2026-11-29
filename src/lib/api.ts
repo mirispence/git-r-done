@@ -120,7 +120,9 @@ export type MergeKind = "merge" | "cherryPick" | "revert";
 /** A merge, cherry-pick or revert git has started but not yet committed, usually because of conflicts. */
 export type UnfinishedMerge = {
   kind: MergeKind;
-  /** The Commit Message git prepared, without its closing comment block. */
+  /** The commit being merged, picked or reverted; a queued cherry-pick or revert moves on to the next. */
+  commit: string;
+  /** The Commit Message git prepared, without the list of conflicts git adds. */
   message: string;
   /** Whether more commits are queued after this one (a cherry-pick or revert of several), which finishing carries on with. */
   queued: boolean;

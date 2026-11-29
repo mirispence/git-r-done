@@ -5,7 +5,8 @@ import { vi } from "vitest";
 import App from "./App";
 import type { ChangedFile, UnfinishedMerge } from "./lib/api";
 import { row } from "./test/repoList";
-import { backend, callArgs } from "./test/tauri";
+import { act } from "@testing-library/react";
+import { backend, callArgs, focusWindow } from "./test/tauri";
 
 const ALPHA = { path: "E:\\code\\alpha", name: "alpha" };
 
@@ -284,7 +285,7 @@ describe("Commit dialog during an Unfinished Merge", () => {
     backend({
       repos: [ALPHA],
       changes: { [ALPHA.path]: files },
-      unfinished: { [ALPHA.path]: { kind, message: "Merge branch 'side'", queued } },
+      unfinished: { [ALPHA.path]: { kind, commit: "c0ffee", message: "Merge branch 'side'", queued } },
     });
     render(<App />);
     await userEvent.click(within(await row("alpha")).getByRole("button"));
@@ -363,6 +364,28 @@ describe("Commit dialog during an Unfinished Merge", () => {
 
     await userEvent.click(within(dialog).getByRole("button", { name: /^abort cherry-pick/i }));
     expect(dialog).toHaveTextContent(/every queued commit/i);
+  });
+
+  it("starts afresh with git's next prepared message when a queued commit is under way", async () => {
+    const files = [changed("clash.ts", "conflicted")];
+    const state = backend({
+      repos: [ALPHA],
+      changes: { [ALPHA.path]: files },
+      unfinished: { [ALPHA.path]: { kind: "cherryPick", commit: "aaa111", message: "First pick", queued: true } },
+    });
+    render(<App />);
+    await userEvent.click(within(await row("alpha")).getByRole("button"));
+    await userEvent.click(await screen.findByRole("button", { name: "Commit…" }));
+    const message = () =>
+      within(screen.getByRole("dialog", { name: "Commit" })).getByRole("textbox", { name: "Commit Message" });
+    expect(message()).toHaveValue("First pick");
+
+    // Finishing the first pick went through, and carrying on stopped at the next one.
+    state.changes[ALPHA.path] = [changed("other.ts", "conflicted")];
+    state.unfinished[ALPHA.path] = { kind: "cherryPick", commit: "bbb222", message: "Second pick", queued: false };
+    act(() => focusWindow());
+
+    await vi.waitFor(() => expect(message()).toHaveValue("Second pick"));
   });
 
   it("aborts only once confirmed", async () => {

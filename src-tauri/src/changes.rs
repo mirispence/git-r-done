@@ -203,7 +203,10 @@ impl MergeKind {
 #[serde(rename_all = "camelCase")]
 pub struct UnfinishedMerge {
     pub kind: MergeKind,
-    /// The Commit Message git prepared (`MERGE_MSG`), without its closing comment block.
+    /// The commit being merged, picked or reverted. A queued cherry-pick or
+    /// revert moves on to the next one once this one is finished.
+    pub commit: String,
+    /// The Commit Message git prepared (`MERGE_MSG`), without the list of conflicts git adds.
     pub message: String,
     /// Whether more commits are queued after this one: a cherry-pick or revert
     /// of several commits, which finishing carries on with.
@@ -225,14 +228,17 @@ pub fn unfinished_merge(root: &Path) -> Result<Option<UnfinishedMerge>, StatusEr
     let (Some(prepared), Some(todo)) = (files.next(), files.next()) else {
         return Ok(None);
     };
-    let Some((kind, _)) = KINDS.into_iter().zip(files).find(|(_, head)| head.is_file()) else {
+    let Some((kind, commit)) =
+        KINDS.into_iter().zip(files).find_map(|(kind, head)| Some((kind, std::fs::read_to_string(head).ok()?)))
+    else {
         return Ok(None);
     };
+    let commit = commit.lines().next().unwrap_or_default().to_string();
     let prepared = std::fs::read_to_string(prepared).unwrap_or_default();
-    let message = without_closing_comments(&prepared, &comment_prefix(root));
+    let message = without_conflicts(&prepared, &comment_prefix(root));
     // git keeps a to-do list only for a cherry-pick or revert of several commits.
     let queued = kind != MergeKind::Merge && todo.is_file();
-    Ok(Some(UnfinishedMerge { kind, message, queued }))
+    Ok(Some(UnfinishedMerge { kind, commit, message, queued }))
 }
 
 /// What starts a comment line in a Commit Message git prepares:
@@ -246,11 +252,17 @@ fn comment_prefix(root: &Path) -> String {
     }
 }
 
-/// `message` without the comment block git appends (e.g. `# Conflicts:`).
-/// Comment-like lines above the last ordinary line are the user's own text.
-fn without_closing_comments(message: &str, prefix: &str) -> String {
+/// `message` without the list of conflicts git appends to it: a comment line
+/// `Conflicts:`, then a comment line per file. Any other line, even one that
+/// starts like a comment, is the message's own text.
+fn without_conflicts(message: &str, prefix: &str) -> String {
+    let heading = format!("{prefix} Conflicts:");
     let lines: Vec<&str> = message.lines().collect();
-    let kept = lines.iter().rposition(|line| !line.trim().is_empty() && !line.starts_with(prefix)).map_or(0, |i| i + 1);
+    let listed = |line: &&str| line.trim().is_empty() || line.trim_end() == prefix || line.starts_with(&format!("{prefix}\t"));
+    let kept = match lines.iter().rposition(|line| line.trim_end() == heading) {
+        Some(at) if lines[at + 1..].iter().all(listed) => at,
+        _ => lines.len(),
+    };
     lines[..kept].join("\n").trim().to_string()
 }
 

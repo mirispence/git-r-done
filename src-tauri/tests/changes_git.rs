@@ -456,16 +456,20 @@ fn a_prepared_message_keeps_lines_that_merely_start_with_a_hash() {
     let dir = repo(&tmp);
     git(&dir, &["checkout", "-q", "-b", "side"]);
     write(&dir, "kept.txt", "side");
-    git(&dir, &["commit", "-q", "-am", "#123 Fix login\n\n# not a comment to git here"]);
+    git(&dir, &["commit", "-q", "-am", "#123 Fix login\n\n#456 too"]);
     let side = git(&dir, &["rev-parse", "HEAD"]).trim().to_string();
     git(&dir, &["checkout", "-q", "main"]);
     write(&dir, "kept.txt", "main");
     git(&dir, &["commit", "-q", "-am", "Main change"]);
-    assert!(!git_status(&dir, &["-c", "core.commentChar=;", "cherry-pick", &side]));
+    assert!(!git_status(&dir, &["cherry-pick", &side]));
 
-    let message = unfinished_merge(&dir).unwrap().unwrap().message;
+    assert_eq!(unfinished_merge(&dir).unwrap().unwrap().message, "#123 Fix login\n\n#456 too");
+    git(&dir, &["cherry-pick", "--abort"]);
 
-    assert!(message.starts_with("#123 Fix login"), "{message}");
+    // With another comment prefix, git's Conflicts block uses that instead.
+    git(&dir, &["config", "core.commentChar", ";"]);
+    assert!(!git_status(&dir, &["cherry-pick", &side]));
+    assert_eq!(unfinished_merge(&dir).unwrap().unwrap().message, "#123 Fix login\n\n#456 too");
 }
 
 #[test]
@@ -495,6 +499,7 @@ fn finishing_one_commit_of_a_cherry_pick_carries_on_with_the_queued_ones() {
     assert!(!git_status(&dir, &["cherry-pick", "main..side"]));
     let unfinished = unfinished_merge(&dir).unwrap().unwrap();
     assert!(unfinished.queued);
+    assert_eq!(unfinished.commit, git(&dir, &["rev-parse", "side~1"]).trim(), "the commit being picked");
     write(&dir, "kept.txt", "resolved");
     git(&dir, &["add", "kept.txt"]);
 

@@ -325,8 +325,9 @@ export default function App() {
           </main>
           {commitShown && current && changes.files && (
             <CommitDialog
-              // A merge starting or ending while open starts the dialog afresh, with git's prepared message.
-              key={`${current.path}|${changes.unfinished?.kind ?? ""}`}
+              // A merge starting, ending or moving on to a queued commit while open starts the dialog
+              // afresh, with git's prepared message for the commit now under way.
+              key={`${current.path}|${changes.unfinished?.kind ?? ""}|${changes.unfinished?.commit ?? ""}`}
               repoName={current.name}
               files={changes.files}
               unfinished={changes.unfinished}
