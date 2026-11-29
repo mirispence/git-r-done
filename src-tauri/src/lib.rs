@@ -25,7 +25,11 @@ fn state_file(app: &tauri::App) -> tauri::Result<std::path::PathBuf> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let cwd = std::env::current_dir().unwrap_or_default();
     tauri::Builder::default()
+        // Managed before any plugin, so a second launch arriving while this
+        // copy is still starting finds it in place.
+        .manage::<launch::LaunchPath>(Mutex::new(launch::launch_path(std::env::args(), &cwd)))
         // Registered first, so a second copy hands over its path and exits
         // before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
@@ -45,8 +49,6 @@ pub fn run() {
             let list = repo_list::RepoList::load_or_reset(&state_file(app)?)?;
             app.manage::<commands::AppRepoList>(Mutex::new(list));
             app.manage::<commands::BusyRepos>(Mutex::default());
-            let cwd = std::env::current_dir().unwrap_or_default();
-            app.manage::<launch::LaunchPath>(Mutex::new(launch::launch_path(std::env::args(), &cwd)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
