@@ -10,7 +10,8 @@ type Props = {
   onSelect: (path: string) => void;
 };
 
-const field =
+/** Shared look of the filter box and the sort dropdown. */
+const controlClass =
   "h-7 min-w-0 rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
 type ControlsProps = {
@@ -30,9 +31,9 @@ export function RepoListControls({ sort, onSort, filter, onFilter }: ControlsPro
         placeholder="Filter by name…"
         value={filter}
         onChange={(e) => onFilter(e.target.value)}
-        className={field}
+        className={controlClass}
       />
-      <select aria-label="Sort Repos" value={sort} onChange={(e) => onSort(e.target.value as RepoSort)} className={field}>
+      <select aria-label="Sort Repos" value={sort} onChange={(e) => onSort(e.target.value as RepoSort)} className={controlClass}>
         {Object.entries(SORT_LABELS).map(([value, label]) => (
           <option key={value} value={value}>
             {label}

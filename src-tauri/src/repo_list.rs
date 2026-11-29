@@ -220,6 +220,7 @@ impl RepoList {
         })
     }
 
+    /// How the Repo List is ordered; Last Used until the user picks another.
     pub fn sort(&self) -> RepoSort {
         self.state.sort
     }

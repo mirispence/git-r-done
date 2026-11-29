@@ -55,7 +55,21 @@ export default function App() {
   const [filter, setFilter] = useState("");
   /** Whether the user has picked a sort, so the saved one arriving late doesn't undo it. */
   const sortPicked = useRef(false);
-  const shown = useMemo(() => filterRepos(sortRepos(repos, statuses, sort), filter), [repos, statuses, sort, filter]);
+  /**
+   * When the user ran an Action on a Repo this session. The back end records
+   * Last Used too, but re-reading the list would re-read every Repo Status,
+   * so the Last Used sort takes these instead.
+   */
+  const [usedAt, setUsedAt] = useState<Record<string, number>>({});
+  const shown = useMemo(() => {
+    const used = repos.map((r) => (usedAt[r.path] > (r.lastUsed ?? 0) ? { ...r, lastUsed: usedAt[r.path] } : r));
+    return filterRepos(sortRepos(used, statuses, sort), filter);
+  }, [repos, usedAt, statuses, sort, filter]);
+
+  /** Notes that the user ran an Action on `repo` now, for the Last Used sort. */
+  function markUsed(repo: Repo) {
+    setUsedAt((u) => ({ ...u, [repo.path]: Date.now() }));
+  }
   const actions = useActions(refreshStatus);
   /** The Action under the pointer or focus, for the Command Preview. */
   const [hovered, setHovered] = useState<Action | null>(null);
@@ -196,6 +210,7 @@ export default function App() {
   async function onCommit(repo: Repo, commit: FileAction, push: boolean) {
     // The clicked button is disabled now, so it won't report leaving.
     setPreviewPush(false);
+    markUsed(repo);
     const ok = await actions.runFile(repo, commit);
     if (!ok || selectedRef.current !== repo.path) return;
     closeCommit();
@@ -206,6 +221,7 @@ export default function App() {
   async function onAbort(repo: Repo, abort: FileAction) {
     // The clicked button is disabled now, so it won't report leaving.
     setHoveredFile(null);
+    markUsed(repo);
     const ok = await actions.runFile(repo, abort);
     if (ok && selectedRef.current === repo.path) closeCommit();
   }
@@ -319,6 +335,7 @@ export default function App() {
                     onRun={(action) => {
                       // The clicked button is disabled now, so it won't report leaving.
                       setHovered(null);
+                      markUsed(current);
                       actions.run(current, action, true);
                     }}
                   />
@@ -330,7 +347,10 @@ export default function App() {
                     error={changes.error}
                     disabled={!actions.ready || !!running}
                     onPreview={setHoveredFile}
-                    onRun={(action) => actions.runFile(current, action)}
+                    onRun={(action) => {
+                      markUsed(current);
+                      return actions.runFile(current, action);
+                    }}
                     onCommit={() => {
                     // An unanswered Push confirmation would otherwise still take y/n from the Commit Message.
                     setConfirmingPush(false);
