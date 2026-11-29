@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::actions::{self, Action, ActionRun};
-use crate::changes::{self, ChangedFile, FileAction};
+use crate::changes::{self, ChangedFile, FileAction, UnfinishedMerge};
 use crate::git::GitError;
 use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, Settings, StateError};
 use crate::repo_status::{RepoStatus, StatusError, read_status};
@@ -204,10 +204,22 @@ pub async fn run_action(
     Ok(blocking(move || actions::run(Path::new(&path), action)).await??)
 }
 
-/// A Repo's changed files, read on a worker thread.
+/// A Repo's changed files, and its Unfinished Merge if any.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Changes {
+    files: Vec<ChangedFile>,
+    unfinished: Option<UnfinishedMerge>,
+}
+
+/// A Repo's changed files and Unfinished Merge, read on a worker thread.
 #[tauri::command]
-pub async fn repo_changes(path: String) -> Result<Vec<ChangedFile>, UiError> {
-    Ok(blocking(move || changes::list_changes(Path::new(&path))).await??)
+pub async fn repo_changes(path: String) -> Result<Changes, UiError> {
+    let read = move || -> Result<Changes, StatusError> {
+        let root = Path::new(&path);
+        Ok(Changes { files: changes::list_changes(root)?, unfinished: changes::unfinished_merge(root)? })
+    };
+    Ok(blocking(read).await??)
 }
 
 fn validate(action: &FileAction) -> Result<(), UiError> {
@@ -221,7 +233,7 @@ pub fn file_action_commands(action: FileAction) -> Result<Vec<String>, UiError> 
     Ok(action.command_lines())
 }
 
-/// Runs a file Action (stage, unstage, commit) like `run_action`, always as
+/// Runs a file Action (stage, unstage, commit, finish, abort) like `run_action`, always as
 /// user-triggered. Returns a run per step that ran; a failed step stops the rest.
 #[tauri::command]
 pub async fn run_file_action(

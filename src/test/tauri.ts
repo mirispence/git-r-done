@@ -1,7 +1,7 @@
 // Stand-ins for the Tauri APIs (mocked in setup.ts) and a fake back end.
 import { vi } from "vitest";
 
-import type { ChangedFile, FileAction, Repo, RepoStatus } from "@/lib/api";
+import type { ChangedFile, FileAction, MergeKind, Repo, RepoStatus, UnfinishedMerge } from "@/lib/api";
 
 export const invoke = vi.fn();
 export const open = vi.fn();
@@ -36,23 +36,34 @@ type Backend = {
   found?: Record<string, Repo[]>;
   /** Changed files per path; unlisted paths have none. Staging and committing change them. */
   changes?: Record<string, ChangedFile[]>;
+  /** The Unfinished Merge per path; unlisted paths have none. Finishing or aborting ends it. */
+  unfinished?: Record<string, UnfinishedMerge>;
 };
 
 /** The fake's Command Preview for each Action. */
 export const FAKE_COMMANDS = { fetch: "git fetch", pull: "git pull --ff-only", push: "git push" };
 
+const GIT_NAMES: Record<MergeKind, string> = { merge: "merge", cherryPick: "cherry-pick", revert: "revert" };
+
 /** The fake's Command Preview for a file Action, one line per step. */
 export function fakeFileCommands(action: FileAction): string[] {
-  const paths = action.paths.join(" ");
   switch (action.kind) {
     case "stage":
-      return [`git add -A -- ${paths}`];
+      return [`git add -A -- ${action.paths.join(" ")}`];
     case "unstage":
-      return [`git reset -q -- ${paths}`];
+      return [`git reset -q -- ${action.paths.join(" ")}`];
     case "commit": {
-      const commit = `git commit -m "${action.message}" -- ${paths}`;
+      const commit = `git commit -m "${action.message}" -- ${action.paths.join(" ")}`;
       return action.untracked.length ? [`git add -- ${action.untracked.join(" ")}`, commit] : [commit];
     }
+    case "finish":
+      return [
+        ...(action.stage.length ? [`git add -A -- ${action.stage.join(" ")}`] : []),
+        `git commit -m "${action.message}"`,
+        ...(action.queued ? [`git ${GIT_NAMES[action.merge]} --continue`] : []),
+      ];
+    case "abort":
+      return [`git ${GIT_NAMES[action.merge]} --abort`];
   }
 }
 
@@ -67,8 +78,9 @@ export function backend({
   excluded = [],
   found = {},
   changes = {},
+  unfinished = {},
 }: Backend = {}) {
-  const state = { repos, scanRoots, excluded, found, changes };
+  const state = { repos, scanRoots, excluded, found, changes, unfinished };
   const listed = () => state.repos.map(({ path, name }) => ({ path, name }));
   const settings = () => ({ scanRoots: [...state.scanRoots], excluded: [...state.excluded] });
   const scan = (root: string) => {
@@ -80,9 +92,13 @@ export function backend({
 
   const fileAction = (path: string, action: FileAction) => {
     const files = state.changes[path] ?? [];
-    const named = (f: ChangedFile) => action.paths.includes(f.path);
-    if (action.kind === "commit") state.changes[path] = files.filter((f) => !named(f));
-    else {
+    if (action.kind === "finish" || action.kind === "abort") {
+      state.changes[path] = [];
+      delete state.unfinished[path];
+    } else if (action.kind === "commit") {
+      state.changes[path] = files.filter((f) => !action.paths.includes(f.path));
+    } else {
+      const named = (f: ChangedFile) => action.paths.includes(f.path);
       const staged = action.kind === "stage";
       state.changes[path] = files.map((f) => (named(f) ? { ...f, staged, unstaged: !staged } : f));
     }
@@ -138,7 +154,7 @@ export function backend({
         return { command: FAKE_COMMANDS[action], ok: true, output: "", explanation: null };
       }
       case "repo_changes":
-        return state.changes[path] ?? [];
+        return { files: state.changes[path] ?? [], unfinished: state.unfinished[path] ?? null };
       case "file_action_commands":
         return fakeFileCommands(args!.action as FileAction);
       case "run_file_action":

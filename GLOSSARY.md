@@ -44,6 +44,10 @@ _Avoid_: Dry run
 The text recorded with a commit.
 _Avoid_: Comment
 
+**Unfinished Merge**:
+A merge, cherry-pick or revert that git has started but not yet committed, usually because of conflicts. Committing finishes it, taking every changed file; aborting abandons it.
+_Avoid_: Operation, in-progress state
+
 **Main Branch**:
 A Repo's primary branch, taken from the remote's default and otherwise `main` or `master`.
 _Avoid_: Trunk, default branch

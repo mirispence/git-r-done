@@ -1,21 +1,27 @@
 import { useEffect, useId, useState } from "react";
-import { ArrowUpFromLine, GitCommitHorizontal } from "lucide-react";
+import { ArrowUpFromLine, GitCommitHorizontal, OctagonX } from "lucide-react";
 
 import { ChangeBadge } from "@/components/ChangesPanel";
 import { Button } from "@/components/ui/button";
-import type { ChangedFile, FileAction } from "@/lib/api";
+import { mergeName, type ChangedFile, type FileAction, type UnfinishedMerge } from "@/lib/api";
 import { pathsOf, renamedFrom } from "@/lib/useChanges";
 
 type Props = {
   repoName: string;
   files: ChangedFile[];
+  /** The Repo's Unfinished Merge, if any: the dialog then finishes it, with every file. */
+  unfinished: UnfinishedMerge | null;
   /** Whether the Repo is running an Action; Commit waits meanwhile. */
   busy: boolean;
   /** The commit as it stands (null while it can't run), for the Command Preview. */
   onDraft: (commit: FileAction | null) => void;
   /** Whether Commit & Push is under the pointer or focus, so the preview adds the push. */
   onPreviewPush: (push: boolean) => void;
+  /** An Action under the pointer or focus other than the commit (Abort), for the Command Preview. */
+  onPreview: (action: FileAction | null) => void;
   onSubmit: (commit: FileAction, push: boolean) => void;
+  /** Abandons the Unfinished Merge, once the user has confirmed. */
+  onAbort: (abort: FileAction) => void;
   onCancel: () => void;
 };
 
@@ -24,16 +30,20 @@ const tickedAtFirst = (file: ChangedFile) => file.change !== "conflicted";
 
 /**
  * Commits some of a Repo's changed files: all but conflicted ones ticked to
- * start with, untick one to leave it out. Commit & Push asks before pushing
- * once the commit is in.
+ * start with, untick one to leave it out. During an Unfinished Merge it
+ * finishes that instead: git commits every file then, so none can be left
+ * out, and conflicted ones must be resolved first. Commit & Push asks before
+ * pushing once the commit is in.
  */
-export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, onSubmit, onCancel }: Props) {
+export function CommitDialog(props: Props) {
+  const { repoName, files, unfinished, busy, onDraft, onPreviewPush, onPreview, onSubmit, onAbort, onCancel } = props;
   /** Files whose tick the user flipped. Kept by path, so a file that turns up later starts like the rest. */
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(unfinished?.message ?? "");
+  const [confirmingAbort, setConfirmingAbort] = useState(false);
   const messageId = useId();
 
-  const isTicked = (file: ChangedFile) => tickedAtFirst(file) !== flipped.has(file.path);
+  const isTicked = (file: ChangedFile) => unfinished !== null || tickedAtFirst(file) !== flipped.has(file.path);
   const ticked = files.filter(isTicked);
   /**
    * A ticked rename whose old path now holds a new, unticked file. Committing
@@ -44,9 +54,21 @@ export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, on
     const reused = from ? files.find((other) => other.path === from) : undefined;
     return reused && !isTicked(reused);
   });
-  const ready = ticked.length > 0 && message.trim() !== "" && !clash;
-  const untracked = ticked.filter((f) => f.change === "untracked").map((f) => f.path);
-  const commit: FileAction | null = ready ? { kind: "commit", paths: pathsOf(ticked), untracked, message } : null;
+  /** A file still conflicted during an Unfinished Merge, which blocks finishing it. */
+  const conflicted = unfinished ? files.find((f) => f.change === "conflicted") : undefined;
+  const hasMessage = message.trim() !== "";
+
+  let commit: FileAction | null = null;
+  if (unfinished) {
+    // A staged rename's old path is gone from the index and the folder, so only new paths are staged.
+    const stage = files.filter((f) => f.unstaged).map((f) => f.path);
+    if (hasMessage && !conflicted) {
+      commit = { kind: "finish", merge: unfinished.kind, stage, message, queued: unfinished.queued };
+    }
+  } else if (ticked.length > 0 && hasMessage && !clash) {
+    const untracked = ticked.filter((f) => f.change === "untracked").map((f) => f.path);
+    commit = { kind: "commit", paths: pathsOf(ticked), untracked, message };
+  }
   const draftKey = commit && JSON.stringify(commit);
 
   useEffect(() => {
@@ -69,12 +91,10 @@ export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, on
     });
   }
 
-  const pushPreview = {
-    onMouseEnter: () => onPreviewPush(true),
-    onMouseLeave: () => onPreviewPush(false),
-    onFocus: () => onPreviewPush(true),
-    onBlur: () => onPreviewPush(false),
-  };
+  const pushPreview = previewWhilePointed(onPreviewPush, true, false);
+  const name = unfinished && mergeName(unfinished.kind);
+  const abort: FileAction | null = unfinished && { kind: "abort", merge: unfinished.kind };
+  const abortPreview = previewWhilePointed(onPreview, abort, null);
 
   return (
     <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/70 p-6 backdrop-blur-xs">
@@ -87,6 +107,12 @@ export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, on
         <h2 className="font-medium">
           Commit to <strong>{repoName}</strong>
         </h2>
+        {unfinished && (
+          <p className="rounded-md bg-accent px-2 py-1.5 text-xs">
+            A {name} is in progress. Committing finishes it, so every changed file is included
+            {unfinished.queued && `, then carries on with the commits queued after it`}.
+          </p>
+        )}
         <ul className="min-h-0 flex-1 overflow-y-auto rounded-md border">
           {files.map((file) => (
             <li key={file.path}>
@@ -95,6 +121,7 @@ export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, on
                   type="checkbox"
                   aria-label={file.path}
                   checked={isTicked(file)}
+                  disabled={!!unfinished}
                   onChange={() => toggle(file.path)}
                 />
                 <ChangeBadge change={file.change} />
@@ -111,6 +138,12 @@ export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, on
             rename would take it too: tick both, or neither.
           </p>
         )}
+        {conflicted && (
+          <p className="text-xs text-destructive">
+            {conflicted.path} is still conflicted. Resolve the conflict and stage the file before finishing the{" "}
+            {name}.
+          </p>
+        )}
         <label htmlFor={messageId} className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           Commit Message
         </label>
@@ -122,20 +155,68 @@ export function CommitDialog({ repoName, files, busy, onDraft, onPreviewPush, on
           onChange={(e) => setMessage(e.target.value)}
           className="resize-y rounded-md border bg-background px-2 py-1.5 font-mono text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         />
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button variant="outline" disabled={!commit || busy} onClick={() => commit && onSubmit(commit, false)}>
-            <GitCommitHorizontal />
-            Commit
-          </Button>
-          <Button disabled={!commit || busy} onClick={() => commit && onSubmit(commit, true)} {...pushPreview}>
-            <ArrowUpFromLine />
-            Commit &amp; Push
-          </Button>
-        </div>
+        {confirmingAbort && abort ? (
+          <div role="alertdialog" aria-label="Confirm Abort" className="flex items-center justify-end gap-2">
+            <span className="mr-auto text-xs">
+              Abort the {name}? Its changes, and any conflicts you resolved, are thrown away
+              {unfinished?.queued && `, along with every queued commit`}.
+            </span>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                // Yes, abort goes away now, so it won't report leaving.
+                onPreview(null);
+                setConfirmingAbort(false);
+              }}
+            >
+              No
+            </Button>
+            <Button variant="destructive" disabled={busy} onClick={() => onAbort(abort)} {...abortPreview}>
+              Yes, abort
+            </Button>
+          </div>
+        ) : (
+          <div className="flex justify-end gap-2">
+            {abort && (
+              <Button
+                variant="ghost"
+                className="mr-auto text-destructive"
+                disabled={busy}
+                onClick={() => {
+                  // This button goes away now, so it won't report leaving.
+                  onPreview(null);
+                  setConfirmingAbort(true);
+                }}
+                {...abortPreview}
+              >
+                <OctagonX />
+                Abort {name}…
+              </Button>
+            )}
+            <Button variant="ghost" onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button variant="outline" disabled={!commit || busy} onClick={() => commit && onSubmit(commit, false)}>
+              <GitCommitHorizontal />
+              Commit
+            </Button>
+            <Button disabled={!commit || busy} onClick={() => commit && onSubmit(commit, true)} {...pushPreview}>
+              <ArrowUpFromLine />
+              Commit &amp; Push
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+/** Handlers reporting `on` while a button is under the pointer or focus, and `off` once it isn't. */
+function previewWhilePointed<T>(report: (value: T) => void, on: T, off: T) {
+  return {
+    onMouseEnter: () => report(on),
+    onMouseLeave: () => report(off),
+    onFocus: () => report(on),
+    onBlur: () => report(off),
+  };
 }
