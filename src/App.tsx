@@ -460,6 +460,7 @@ export default function App() {
                       latestCommit={pr.info?.latestCommit ?? null}
                       error={pr.error}
                       known={pr.info !== null}
+                      dirty={!!currentStatus?.dirty}
                       head={currentStatus?.head.kind === "branch" ? currentStatus.head.name : null}
                       busy={!!running}
                       disabled={!actions.ready}

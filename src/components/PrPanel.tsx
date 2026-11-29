@@ -21,6 +21,8 @@ type Props = {
   known: boolean;
   /** The checked-out branch; null for a detached HEAD or while unknown. */
   head: string | null;
+  /** Whether the Repo has uncommitted changes, so a branch switch asks first. */
+  dirty: boolean;
   /** Whether the Repo is running an Action; PR flow Actions wait meanwhile. */
   busy: boolean;
   disabled: boolean;
@@ -40,7 +42,9 @@ type Props = {
  * per Repo, so one Repo's PR link is never shown for another.
  */
 export function PrPanel(props: Props) {
-  const { mainBranch, latestCommit, error, known, head, busy, disabled, draft, onDraft, onPreview, onRun } = props;
+  const { mainBranch, latestCommit, error, known, head, dirty, busy, disabled, draft, onDraft, onPreview, onRun } = props;
+  /** A branch-switching Action held until the user says to take the uncommitted changes along. */
+  const [asking, setAsking] = useState<PrAction | null>(null);
   const [issue, setIssue] = useState("");
   const [name, setName] = useState("");
   /** The link to the PR this panel last opened. */
@@ -71,13 +75,27 @@ export function PrPanel(props: Props) {
     return onRun(action);
   }
 
-  async function onStart(e: React.FormEvent) {
-    e.preventDefault();
-    if (!start || off) return;
-    if ((await run(start)).ok) {
+  /**
+   * Runs a branch-switching Action (Start Task Branch, Back to main), or with
+   * uncommitted changes first asks: git would take them along to the Main
+   * Branch, or refuse if they clash.
+   */
+  async function switching(action: PrAction, confirmed = false) {
+    if (dirty && !confirmed) {
+      onPreview(null);
+      setAsking(action);
+      return;
+    }
+    setAsking(null);
+    if ((await run(action)).ok && action.kind === "startTaskBranch") {
       setIssue("");
       setName("");
     }
+  }
+
+  function onStart(e: React.FormEvent) {
+    e.preventDefault();
+    if (start && !off) switching(start);
   }
 
   async function onOpen(e: React.FormEvent) {
@@ -156,13 +174,32 @@ export function PrPanel(props: Props) {
           variant="outline"
           size="sm"
           disabled={off}
-          onClick={() => run({ kind: "backToMain" })}
+          onClick={() => switching({ kind: "backToMain" })}
           {...preview({ kind: "backToMain" })}
         >
           <Undo2 />
           Back to {mainBranch ?? "main"} and pull
         </Button>
       </div>
+      {asking && (
+        <div
+          role="alertdialog"
+          aria-label="Uncommitted changes"
+          className="flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2"
+        >
+          <span className="mr-auto text-xs">
+            There are uncommitted changes. Switching to <strong className="font-mono">{mainBranch}</strong> takes them
+            along{asking.kind === "startTaskBranch" && " to the new Task Branch"}, or stops if they clash. To keep them
+            here instead, commit or stash them first.
+          </span>
+          <Button size="sm" autoFocus disabled={busy} onClick={() => switching(asking, true)} {...preview(asking)}>
+            Take them along
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setAsking(null)}>
+            Cancel
+          </Button>
+        </div>
+      )}
       {draft && (
         <form
           aria-label="Open PR"

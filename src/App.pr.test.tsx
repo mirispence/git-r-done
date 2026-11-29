@@ -117,6 +117,22 @@ describe("PR flow", () => {
     expect(within(panel).getByRole("textbox", { name: "PR title" })).toHaveValue("beta work");
   });
 
+  it("asks before taking uncommitted changes to the Main Branch, and runs nothing on cancel", async () => {
+    const panel = await openAlpha({ status: DIRTY_TASK });
+
+    await userEvent.click(within(panel).getByRole("button", { name: "Back to main and pull" }));
+    const ask = within(panel).getByRole("alertdialog", { name: "Uncommitted changes" });
+    await userEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+    expect(callArgs("run_pr_action")).toEqual([]);
+
+    await userEvent.type(within(panel).getByRole("textbox", { name: "Short name" }), "next");
+    await userEvent.click(within(panel).getByRole("button", { name: "Start Task Branch" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Take them along" }));
+    expect(callArgs("run_pr_action")).toEqual([
+      { path: ALPHA.path, action: { kind: "startTaskBranch", issue: null, name: "next" } },
+    ]);
+  });
+
   it("won't open a PR from the Main Branch", async () => {
     const panel = await openAlpha();
 
