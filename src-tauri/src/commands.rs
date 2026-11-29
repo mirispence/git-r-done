@@ -13,6 +13,7 @@ use crate::branches::{self, BranchAction};
 use crate::changes::{self, ChangedFile, FileAction, UnfinishedMerge};
 use crate::git::GitError;
 use crate::history::{self, HistoryAction};
+use crate::pr_flow::{self, PrAction, PrInfo};
 use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, RepoSort, Settings, StateError};
 use crate::repo_status::{RepoStatus, StatusError, read_status};
 use crate::scan::{find_repos, find_repos_under, is_repo_root};
@@ -315,4 +316,36 @@ pub async fn run_history_action(
     validate_history(&action)?;
     let _busy = start_action(&path, true, &list, &busy)?;
     Ok(blocking(move || history::run_history_action(Path::new(&path), &action)).await??)
+}
+
+/// The Repo's Main Branch and latest Commit Message, read on a worker thread.
+#[tauri::command]
+pub async fn pr_info(path: String) -> Result<PrInfo, UiError> {
+    Ok(blocking(move || pr_flow::pr_info(Path::new(&path))).await??)
+}
+
+fn validate_pr(action: &PrAction) -> Result<(), UiError> {
+    action.validate().map_err(|message| UiError { kind: "invalid", message: message.into() })
+}
+
+/// The Command Preview of a PR flow Action on a Repo: each step's command
+/// line. It names the Repo's Main Branch, so it is read on a worker thread.
+#[tauri::command]
+pub async fn pr_action_commands(path: String, action: PrAction) -> Result<Vec<String>, UiError> {
+    validate_pr(&action)?;
+    Ok(blocking(move || pr_flow::pr_action_commands(Path::new(&path), &action)).await??)
+}
+
+/// Runs a PR flow Action (Start Task Branch, Open PR, Back to main) like
+/// `run_file_action`. Returns a run per step that ran; a failed step stops the rest.
+#[tauri::command]
+pub async fn run_pr_action(
+    path: String,
+    action: PrAction,
+    list: ListState<'_>,
+    busy: tauri::State<'_, BusyRepos>,
+) -> Result<Vec<ActionRun>, UiError> {
+    validate_pr(&action)?;
+    let _busy = start_action(&path, true, &list, &busy)?;
+    Ok(blocking(move || pr_flow::run_pr_action(Path::new(&path), &action)).await??)
 }

@@ -7,6 +7,7 @@ pub mod changes;
 pub mod commands;
 pub mod git;
 pub mod history;
+pub mod pr_flow;
 pub mod repo_list;
 pub mod repo_status;
 pub mod scan;
@@ -52,6 +53,9 @@ pub fn run() {
             commands::run_branch_action,
             commands::history_action_commands,
             commands::run_history_action,
+            commands::pr_info,
+            commands::pr_action_commands,
+            commands::run_pr_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running git-r-done");
