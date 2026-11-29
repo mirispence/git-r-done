@@ -3,6 +3,7 @@ import { GitBranchPlus, Trash2, ArrowRightLeft } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { BranchAction } from "@/lib/api";
+import { shortcutProps, withShortcut } from "@/lib/shortcuts";
 import { isEditable } from "@/lib/utils";
 
 /** A Branch Action waiting on the user: a switch with uncommitted changes, or a delete to confirm. */
@@ -123,6 +124,8 @@ export function BranchPanel(props: Props) {
           value={target ?? ""}
           disabled={off || others.length === 0}
           onChange={(e) => setPicked(e.target.value)}
+          title={withShortcut("Branch to switch to", "switchBranch")}
+          {...shortcutProps("switchBranch")}
           className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 font-mono text-xs"
         >
           {others.length === 0 && <option value="">{branches ? "No other local branches" : "Reading…"}</option>}

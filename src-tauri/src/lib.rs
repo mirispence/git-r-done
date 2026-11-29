@@ -48,6 +48,11 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let list = repo_list::RepoList::load_or_reset(&state_file(app)?)?;
+            if list.pinned()
+                && let Some(window) = app.get_webview_window("main")
+            {
+                window.set_always_on_top(true)?;
+            }
             app.manage::<commands::AppRepoList>(Mutex::new(list));
             app.manage::<commands::BusyRepos>(Mutex::default());
             Ok(())
@@ -63,6 +68,8 @@ pub fn run() {
             commands::remove_scan_root,
             commands::repo_sort,
             commands::set_repo_sort,
+            commands::pinned,
+            commands::set_pinned,
             commands::repo_status,
             commands::action_commands,
             commands::run_action,

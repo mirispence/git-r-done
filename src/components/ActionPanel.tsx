@@ -3,6 +3,7 @@ import { ArrowDownToLine, ArrowUpFromLine, CloudDownload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { Action } from "@/lib/api";
+import { shortcutProps, withShortcut } from "@/lib/shortcuts";
 import { isEditable } from "@/lib/utils";
 
 const ACTIONS: { action: Action; label: string; running: string; icon: React.ReactNode }[] = [
@@ -63,6 +64,8 @@ export function ActionPanel(props: Props) {
             onMouseLeave={() => onPreview(null)}
             onFocus={() => onPreview(action)}
             onBlur={() => onPreview(null)}
+            title={withShortcut(label, action)}
+            {...shortcutProps(action)}
           >
             {icon}
             {running === action ? busyLabel : label}

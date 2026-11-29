@@ -7,6 +7,8 @@ import {
   FolderSearch,
   GitBranch,
   ListX,
+  Pin,
+  PinOff,
   RefreshCw,
   ScanSearch,
   Settings as SettingsIcon,
@@ -28,6 +30,7 @@ import {
   addScanRoot,
   branchActionCommands,
   errorMessage,
+  getPinned,
   getRepoSort,
   getSettings,
   historyActionCommands,
@@ -38,6 +41,7 @@ import {
   removeRepo,
   removeScanRoot,
   rescan,
+  setPinned,
   setRepoSort,
   takeLaunchPath,
   unexcludeRepo,
@@ -55,6 +59,7 @@ import { useBranches } from "@/lib/useBranches";
 import { usePrInfo } from "@/lib/usePrInfo";
 import { useChanges, useCommandLines, useFileActionCommands } from "@/lib/useChanges";
 import { filterRepos, sortRepos } from "@/lib/repoSort";
+import { shortcutProps, useShortcuts, withShortcut, type ShortcutId } from "@/lib/shortcuts";
 import { isMissing, useRepoStatuses } from "@/lib/useRepoStatuses";
 import { cn } from "@/lib/utils";
 
@@ -113,6 +118,8 @@ export default function App() {
   const [setupPreview, setSetupPreview] = useState<string[] | null>(null);
   /** A folder Add Repo was given that isn't a Repo yet, offered for Setup instead. */
   const [offerSetup, setOfferSetup] = useState<string | null>(null);
+  /** Whether the window is pinned above other windows; null until the saved choice is read. */
+  const [pinned, setPinnedState] = useState<boolean | null>(null);
   /** The selected Repo, read after an await to tell whether the user has moved on. */
   const selectedRef = useRef<string | null>(null);
 
@@ -147,7 +154,10 @@ export default function App() {
     run(() => showList(listRepos));
   }
 
+  useShortcuts();
+
   useEffect(() => {
+    run(async () => setPinnedState(await getPinned()));
     run(async () => {
       const saved = await getRepoSort();
       if (!sortPicked.current) setSort(saved);
@@ -234,6 +244,15 @@ export default function App() {
     sortPicked.current = true;
     setSort(next);
     run(() => setRepoSort(next));
+  }
+
+  function onTogglePin() {
+    if (pinned === null) return;
+    const next = !pinned;
+    run(async () => {
+      await setPinned(next);
+      setPinnedState(next);
+    });
   }
 
   function onRescan() {
@@ -397,11 +416,20 @@ export default function App() {
             >
               <CloudDownload />
             </IconButton>
-            <IconButton label="Refresh status" onClick={refresh}>
+            <IconButton label="Refresh status" onClick={refresh} shortcut="refresh">
               <RefreshCw />
             </IconButton>
             <IconButton label="Rescan" title="Rescan Scan Roots" onClick={onRescan}>
               <ScanSearch />
+            </IconButton>
+            <IconButton
+              label="Pin on top"
+              title={pinned ? "Unpin: let other windows cover this one" : "Pin on top: keep this window above others"}
+              onClick={onTogglePin}
+              pressed={!!pinned}
+              disabled={pinned === null}
+            >
+              {pinned ? <PinOff /> : <Pin />}
             </IconButton>
             <IconButton label="Settings" onClick={onToggleSettings} pressed={showSettings}>
               <SettingsIcon />
@@ -650,11 +678,14 @@ type IconButtonProps = {
   title?: string;
   pressed?: boolean;
   disabled?: boolean;
+  /** The keyboard shortcut that clicks it, shown in its tooltip. */
+  shortcut?: ShortcutId;
   onClick: () => void;
   children: React.ReactNode;
 };
 
-function IconButton({ label, title, pressed, disabled, onClick, children }: IconButtonProps) {
+function IconButton({ label, title, pressed, disabled, shortcut, onClick, children }: IconButtonProps) {
+  const hint = title ?? label;
   return (
     <Button
       variant="ghost"
@@ -662,9 +693,10 @@ function IconButton({ label, title, pressed, disabled, onClick, children }: Icon
       className="size-8"
       onClick={onClick}
       disabled={disabled}
-      title={title ?? label}
+      title={shortcut ? withShortcut(hint, shortcut) : hint}
       aria-label={label}
       aria-pressed={pressed}
+      {...(shortcut && shortcutProps(shortcut))}
     >
       {children}
     </Button>
