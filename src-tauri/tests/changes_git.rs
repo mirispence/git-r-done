@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use git_r_done_lib::actions::ActionRun;
-use git_r_done_lib::changes::{Change, ChangedFile, FileAction, list_changes, run_file_action};
+use git_r_done_lib::changes::{Change, ChangedFile, FileAction, MergeKind, list_changes, run_file_action, unfinished_merge};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -315,4 +315,137 @@ fn an_action_with_no_files_or_no_message_is_refused() {
     assert!(commit(&["a"], &[], " \n").validate().is_err());
     assert!(commit(&["a"], &["b"], "ok").validate().is_err(), "an untracked file not being committed");
     assert!(commit(&["a"], &[], "ok").validate().is_ok());
+}
+
+/// Runs git for setup where failing is expected (a conflicting merge).
+fn git_status(dir: &Path, args: &[&str]) -> bool {
+    Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.autocrlf=false"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+/// Commits `text` to `kept.txt` on a new branch `side`, and other text to it
+/// on `main`, so bringing `side`'s change over conflicts. Leaves `main` out.
+fn conflicting_side(dir: &Path) -> String {
+    git(dir, &["checkout", "-q", "-b", "side"]);
+    write(dir, "kept.txt", "side");
+    git(dir, &["commit", "-q", "-am", "Side change"]);
+    let side = git(dir, &["rev-parse", "HEAD"]).trim().to_string();
+    git(dir, &["checkout", "-q", "main"]);
+    write(dir, "kept.txt", "main");
+    git(dir, &["commit", "-q", "-am", "Main change"]);
+    side
+}
+
+#[test]
+fn a_conflicted_merge_is_unfinished_with_gits_prepared_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    conflicting_side(&dir);
+    assert!(!git_status(&dir, &["merge", "side"]));
+
+    let unfinished = unfinished_merge(&dir).unwrap().unwrap();
+
+    assert_eq!(unfinished.kind, MergeKind::Merge);
+    // git's "# Conflicts:" comment lines would otherwise be recorded too.
+    assert_eq!(unfinished.message, "Merge branch 'side'");
+    assert_eq!(list_changes(&dir).unwrap(), vec![file("kept.txt", Change::Conflicted, false, true)]);
+}
+
+#[test]
+fn a_conflicted_cherry_pick_or_revert_is_unfinished() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    let side = conflicting_side(&dir);
+
+    assert!(!git_status(&dir, &["cherry-pick", &side]));
+    let picked = unfinished_merge(&dir).unwrap().unwrap();
+    assert_eq!(picked.kind, MergeKind::CherryPick);
+    assert!(picked.message.starts_with("Side change"), "{}", picked.message);
+    git(&dir, &["cherry-pick", "--abort"]);
+
+    write(&dir, "kept.txt", "later");
+    git(&dir, &["commit", "-q", "-am", "Later change"]);
+    assert!(!git_status(&dir, &["revert", "--no-edit", "HEAD~1"]));
+    assert_eq!(unfinished_merge(&dir).unwrap().unwrap().kind, MergeKind::Revert);
+}
+
+#[test]
+fn a_repo_with_nothing_under_way_has_no_unfinished_merge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    assert_eq!(unfinished_merge(&dir).unwrap(), None);
+}
+
+fn finish(merge: MergeKind, stage: &[&str], message: &str) -> FileAction {
+    FileAction::Finish { merge, stage: paths(stage), message: message.into() }
+}
+
+#[test]
+fn finishing_a_merge_stages_what_is_left_and_commits_it_all() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    conflicting_side(&dir);
+    assert!(!git_status(&dir, &["merge", "side"]));
+    write(&dir, "kept.txt", "resolved");
+    write(&dir, "new.txt", "new");
+
+    // Still conflicted: refused before anything is staged.
+    let err = run_file_action(&dir, &finish(MergeKind::Merge, &["new.txt"], "Merge side")).unwrap_err();
+    assert!(err.to_string().contains("conflicted"), "{err}");
+    assert!(staged_paths(&dir).is_empty());
+
+    git(&dir, &["add", "kept.txt"]);
+    let runs = run(&dir, &finish(MergeKind::Merge, &["new.txt"], "Merge side"));
+
+    assert_eq!(runs.len(), 2);
+    assert_eq!(git(&dir, &["log", "-1", "--format=%B"]).trim_end(), "Merge side");
+    assert_eq!(git(&dir, &["log", "-1", "--format=%P"]).split(' ').count(), 2, "a merge commit");
+    assert_eq!(list_changes(&dir).unwrap(), vec![]);
+    assert_eq!(unfinished_merge(&dir).unwrap(), None);
+}
+
+#[test]
+fn finishing_is_refused_unless_that_kind_is_under_way() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    write(&dir, "edited.txt", "changed");
+
+    let err = run_file_action(&dir, &finish(MergeKind::Merge, &["edited.txt"], "x")).unwrap_err();
+
+    assert!(err.to_string().contains("No merge is in progress"), "{err}");
+    assert!(staged_paths(&dir).is_empty());
+}
+
+#[test]
+fn aborting_a_cherry_pick_puts_the_branch_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    let side = conflicting_side(&dir);
+    let before = git(&dir, &["rev-parse", "HEAD"]);
+    assert!(!git_status(&dir, &["cherry-pick", &side]));
+
+    assert!(run_file_action(&dir, &FileAction::Abort { merge: MergeKind::Revert }).is_err(), "not a revert");
+    run(&dir, &FileAction::Abort { merge: MergeKind::CherryPick });
+
+    assert_eq!(unfinished_merge(&dir).unwrap(), None);
+    assert_eq!(git(&dir, &["rev-parse", "HEAD"]), before);
+    assert_eq!(list_changes(&dir).unwrap(), vec![]);
+}
+
+#[test]
+fn finishing_and_aborting_show_their_exact_command_lines() {
+    assert_eq!(
+        finish(MergeKind::Merge, &["a.txt", "my notes.md"], "Merge it").command_lines(),
+        vec!["git --literal-pathspecs add -A -- a.txt 'my notes.md'", "git commit -m 'Merge it'"]
+    );
+    assert_eq!(finish(MergeKind::Revert, &[], "x").command_lines(), vec!["git commit -m x"]);
+    assert_eq!(FileAction::Abort { merge: MergeKind::CherryPick }.command_lines(), vec!["git cherry-pick --abort"]);
+    assert!(finish(MergeKind::Merge, &[], " ").validate().is_err());
+    assert!(finish(MergeKind::Merge, &[], "ok").validate().is_ok(), "nothing may be left to stage");
 }

@@ -114,20 +114,42 @@ export type ChangedFile = {
   unstaged: boolean;
 };
 
-/** A Repo's changed files, untracked ones included. Rejects with kind "missing" for a Missing Repo. */
-export function repoChanges(path: string): Promise<ChangedFile[]> {
-  return invoke<ChangedFile[]>("repo_changes", { path });
+/** Which kind of Unfinished Merge is under way. */
+export type MergeKind = "merge" | "cherryPick" | "revert";
+
+/** A merge, cherry-pick or revert git has started but not yet committed, usually because of conflicts. */
+export type UnfinishedMerge = {
+  kind: MergeKind;
+  /** The Commit Message git prepared, without its comment lines. */
+  message: string;
+};
+
+/** A kind of Unfinished Merge as its git command is named. */
+export function mergeName(kind: MergeKind): string {
+  return kind === "cherryPick" ? "cherry-pick" : kind;
+}
+
+/** A Repo's changed files, untracked ones included, and its Unfinished Merge if any. */
+export type Changes = { files: ChangedFile[]; unfinished: UnfinishedMerge | null };
+
+/** Reads a Repo's Changes. Rejects with kind "missing" for a Missing Repo. */
+export function repoChanges(path: string): Promise<Changes> {
+  return invoke<Changes>("repo_changes", { path });
 }
 
 /**
- * An Action on some of a Repo's changed files. Commit commits exactly `paths`,
- * whatever else is staged; `untracked` names those of them git doesn't track
- * yet, which are added first.
+ * An Action on some of a Repo's changed files, or on its Unfinished Merge.
+ * Commit commits exactly `paths`, whatever else is staged; `untracked` names
+ * those of them git doesn't track yet, which are added first. Finish stages
+ * `stage`, then commits everything staged, finishing the Unfinished Merge;
+ * Abort abandons it.
  */
 export type FileAction =
   | { kind: "stage"; paths: string[] }
   | { kind: "unstage"; paths: string[] }
-  | { kind: "commit"; paths: string[]; untracked: string[]; message: string };
+  | { kind: "commit"; paths: string[]; untracked: string[]; message: string }
+  | { kind: "finish"; merge: MergeKind; stage: string[]; message: string }
+  | { kind: "abort"; merge: MergeKind };
 
 /** The Command Preview of a file Action, one line per step. Rejects with kind "invalid" for no files or an empty Commit Message. */
 export function fileActionCommands(action: FileAction): Promise<string[]> {
@@ -137,7 +159,8 @@ export function fileActionCommands(action: FileAction): Promise<string[]> {
 /**
  * Runs a file Action on a Repo; it counts as used. Resolves with a run per
  * step that ran, a failed step stopping the rest. Rejects like `runAction`,
- * and with kind "refused" for a Commit during a merge, cherry-pick or revert.
+ * and with kind "refused" when the Repo's state rules it out (a Commit
+ * during an Unfinished Merge, a Finish while a file is conflicted).
  */
 export function runFileAction(path: string, action: FileAction): Promise<ActionRun[]> {
   return invoke<ActionRun[]>("run_file_action", { path, action });

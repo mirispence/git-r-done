@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 
 import App from "./App";
-import type { ChangedFile } from "./lib/api";
+import type { ChangedFile, UnfinishedMerge } from "./lib/api";
 import { row } from "./test/repoList";
 import { backend, callArgs } from "./test/tauri";
 
@@ -274,5 +274,99 @@ describe("Commit dialog", () => {
 
     expect(screen.queryByRole("dialog", { name: "Commit" })).not.toBeInTheDocument();
     expect(callArgs("run_file_action")).toEqual([]);
+  });
+});
+
+describe("Commit dialog during an Unfinished Merge", () => {
+  const MERGE_FILES = [changed("src/edited.ts", "modified", true), changed("notes.md", "untracked")];
+
+  async function openFinishDialog(files = MERGE_FILES, kind: UnfinishedMerge["kind"] = "merge") {
+    backend({
+      repos: [ALPHA],
+      changes: { [ALPHA.path]: files },
+      unfinished: { [ALPHA.path]: { kind, message: "Merge branch 'side'" } },
+    });
+    render(<App />);
+    await userEvent.click(within(await row("alpha")).getByRole("button"));
+    await userEvent.click(await screen.findByRole("button", { name: "Commit…" }));
+    return screen.getByRole("dialog", { name: "Commit" });
+  }
+
+  it("says which kind is in progress", async () => {
+    const dialog = await openFinishDialog(MERGE_FILES, "cherryPick");
+
+    expect(dialog).toHaveTextContent(/a cherry-pick is in progress/i);
+  });
+
+  it("includes every changed file, none can be left out", async () => {
+    const dialog = await openFinishDialog();
+
+    for (const box of within(dialog).getAllByRole("checkbox")) {
+      expect(box).toBeChecked();
+      expect(box).toBeDisabled();
+    }
+  });
+
+  it("starts with git's prepared Commit Message, which can be edited", async () => {
+    const dialog = await openFinishDialog();
+    const message = within(dialog).getByRole("textbox", { name: "Commit Message" });
+
+    expect(message).toHaveValue("Merge branch 'side'");
+    await userEvent.type(message, " into main");
+    expect(message).toHaveValue("Merge branch 'side' into main");
+  });
+
+  it("won't commit while a file is still conflicted, saying why", async () => {
+    const dialog = await openFinishDialog([changed("clash.ts", "conflicted"), ...MERGE_FILES]);
+
+    expect(within(dialog).getByRole("button", { name: "Commit" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Commit & Push" })).toBeDisabled();
+    expect(dialog).toHaveTextContent(/clash\.ts is still conflicted/i);
+  });
+
+  it("finishes the merge, staging what isn't staged yet, then asks before pushing", async () => {
+    const dialog = await openFinishDialog();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Commit & Push" }));
+
+    expect(callArgs("run_file_action")).toEqual([
+      {
+        path: ALPHA.path,
+        action: { kind: "finish", merge: "merge", stage: ["notes.md"], message: "Merge branch 'side'" },
+      },
+    ]);
+    const confirm = await screen.findByRole("alertdialog", { name: "Confirm Push" });
+    expect(screen.queryByRole("dialog", { name: "Commit" })).not.toBeInTheDocument();
+    expect(callArgs("run_action")).toEqual([]);
+    await userEvent.click(within(confirm).getByRole("button", { name: /yes/i }));
+    await vi.waitFor(() => expect(callArgs("run_action")).toHaveLength(1));
+  });
+
+  it("shows each command of finishing in the Command Preview and the log", async () => {
+    const dialog = await openFinishDialog();
+
+    await vi.waitFor(() => expect(preview()).toHaveTextContent("$ git add -A -- notes.md"));
+    expect(preview()).toHaveTextContent(`$ git commit -m "Merge branch 'side'"`);
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Commit" }));
+    await userEvent.click(screen.getByRole("button", { name: /^log/i }));
+    const log = screen.getByRole("log", { name: "Action log" });
+    await vi.waitFor(() => expect(log).toHaveTextContent(`$ git commit -m "Merge branch 'side'"`));
+    expect(log).toHaveTextContent("$ git add -A -- notes.md");
+  });
+
+  it("aborts only once confirmed", async () => {
+    const dialog = await openFinishDialog(MERGE_FILES, "revert");
+
+    const abort = within(dialog).getByRole("button", { name: "Abort revert…" });
+    await userEvent.hover(abort);
+    await vi.waitFor(() => expect(preview()).toHaveTextContent("$ git revert --abort"));
+    await userEvent.click(abort);
+    expect(callArgs("run_file_action")).toEqual([]);
+
+    await userEvent.click(within(dialog).getByRole("button", { name: /yes, abort/i }));
+
+    expect(callArgs("run_file_action")).toEqual([{ path: ALPHA.path, action: { kind: "abort", merge: "revert" } }]);
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Commit" })).not.toBeInTheDocument());
   });
 });

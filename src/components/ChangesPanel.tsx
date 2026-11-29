@@ -1,7 +1,7 @@
 import { GitCommitHorizontal, Minus, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import type { Change, ChangedFile, FileAction } from "@/lib/api";
+import { mergeName, type Change, type ChangedFile, type FileAction, type UnfinishedMerge } from "@/lib/api";
 import { pathsOf } from "@/lib/useChanges";
 import { cn } from "@/lib/utils";
 
@@ -28,6 +28,8 @@ export function ChangeBadge({ change }: { change: Change }) {
 type Props = {
   /** The changed files; null while the first read is in flight. */
   files: ChangedFile[] | null;
+  /** The Repo's Unfinished Merge, which the Commit dialog finishes even with no files left to change. */
+  unfinished: UnfinishedMerge | null;
   error: string | null;
   /** Whether file Actions are unavailable (the Repo is busy, Missing, or Actions haven't loaded). */
   disabled: boolean;
@@ -37,7 +39,7 @@ type Props = {
 };
 
 /** A Repo's changed files, each with Stage and/or Unstage, and the button that opens the Commit dialog. */
-export function ChangesPanel({ files, error, disabled, onPreview, onRun, onCommit }: Props) {
+export function ChangesPanel({ files, unfinished, error, disabled, onPreview, onRun, onCommit }: Props) {
   if (error) return <p className="text-sm text-destructive">Couldn't list changed files: {error}</p>;
   if (!files) return null;
 
@@ -74,11 +76,12 @@ export function ChangesPanel({ files, error, disabled, onPreview, onRun, onCommi
         <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           Changes{files.length > 0 && ` (${files.length})`}
         </h2>
-        <Button size="sm" disabled={disabled || files.length === 0} onClick={onCommit}>
+        <Button size="sm" disabled={disabled || (files.length === 0 && !unfinished)} onClick={onCommit}>
           <GitCommitHorizontal />
           Commit…
         </Button>
       </div>
+      {unfinished && <p className="text-sm text-foreground">A {mergeName(unfinished.kind)} is in progress.</p>}
       {files.length === 0 ? (
         <p className="text-sm">No uncommitted changes.</p>
       ) : (

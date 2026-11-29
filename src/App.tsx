@@ -167,6 +167,7 @@ export default function App() {
 
   const closeCommit = useCallback(() => {
     setCommitting(false);
+    setHoveredFile(null);
     setDraft(null);
     setPreviewPush(false);
   }, []);
@@ -179,6 +180,14 @@ export default function App() {
     if (!ok || selectedRef.current !== repo.path) return;
     closeCommit();
     if (push) setConfirmingPush(true);
+  }
+
+  /** Abandons the Unfinished Merge; once that's done, closes the dialog. */
+  async function onAbort(repo: Repo, abort: FileAction) {
+    // The clicked button is disabled now, so it won't report leaving.
+    setHoveredFile(null);
+    const ok = await actions.runFile(repo, abort);
+    if (ok && selectedRef.current === repo.path) closeCommit();
   }
 
   /** Fetches every Repo that isn't Missing; Last Used is left alone. */
@@ -293,6 +302,7 @@ export default function App() {
                 {!currentMissing && (
                   <ChangesPanel
                     files={changes.files}
+                    unfinished={changes.unfinished}
                     error={changes.error}
                     disabled={!actions.ready || !!running}
                     onPreview={setHoveredFile}
@@ -315,13 +325,17 @@ export default function App() {
           </main>
           {commitShown && current && changes.files && (
             <CommitDialog
-              key={current.path}
+              // A merge starting or ending while open starts the dialog afresh, with git's prepared message.
+              key={`${current.path}|${changes.unfinished?.kind ?? ""}`}
               repoName={current.name}
               files={changes.files}
+              unfinished={changes.unfinished}
               busy={!!running}
               onDraft={setDraft}
               onPreviewPush={setPreviewPush}
+              onPreview={setHoveredFile}
               onSubmit={(commit, push) => onCommit(current, commit, push)}
+              onAbort={(abort) => onAbort(current, abort)}
               onCancel={closeCommit}
             />
           )}
