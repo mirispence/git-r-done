@@ -13,6 +13,7 @@ import {
 
 import { ActionLog } from "@/components/ActionLog";
 import { ActionPanel } from "@/components/ActionPanel";
+import { BranchPanel, type BranchPrompt } from "@/components/BranchPanel";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { CommitDialog } from "@/components/CommitDialog";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ import { SettingsView } from "@/components/SettingsView";
 import {
   addRepo,
   addScanRoot,
+  branchActionCommands,
   errorMessage,
   getRepoSort,
   getSettings,
@@ -32,13 +34,15 @@ import {
   setRepoSort,
   unexcludeRepo,
   type Action,
+  type BranchAction,
   type FileAction,
   type Repo,
   type RepoSort,
   type Settings,
 } from "@/lib/api";
 import { useActions } from "@/lib/useActions";
-import { useChanges, useFileActionCommands } from "@/lib/useChanges";
+import { useBranches } from "@/lib/useBranches";
+import { useChanges, useCommandLines, useFileActionCommands } from "@/lib/useChanges";
 import { filterRepos, sortRepos } from "@/lib/repoSort";
 import { isMissing, useRepoStatuses } from "@/lib/useRepoStatuses";
 import { cn } from "@/lib/utils";
@@ -74,6 +78,10 @@ export default function App() {
   /** The Action under the pointer or focus, for the Command Preview. */
   const [hovered, setHovered] = useState<Action | null>(null);
   const [confirmingPush, setConfirmingPush] = useState(false);
+  /** The Branch Action under the pointer or focus, for the Command Preview. */
+  const [hoveredBranch, setHoveredBranch] = useState<BranchAction | null>(null);
+  /** A switch or delete waiting on the user. Only one question is open at a time, so y/n answers just one. */
+  const [branchPrompt, setBranchPrompt] = useState<BranchPrompt | null>(null);
   /** The file Action under the pointer or focus, for the Command Preview. */
   const [hoveredFile, setHoveredFile] = useState<FileAction | null>(null);
   /** Whether the Commit dialog is open. */
@@ -196,7 +204,21 @@ export default function App() {
     setConfirmingPush(false);
     setHovered(null);
     setHoveredFile(null);
+    setHoveredBranch(null);
+    setBranchPrompt(null);
     closeCommit();
+  }
+
+  /** Opens or closes the Push confirmation, closing any branch question so y/n answers only one. */
+  function askPush(asking: boolean) {
+    if (asking) setBranchPrompt(null);
+    setConfirmingPush(asking);
+  }
+
+  /** Opens or closes a branch question, closing the Push confirmation so y/n answers only one. */
+  function askBranch(prompt: BranchPrompt | null) {
+    if (prompt) setConfirmingPush(false);
+    setBranchPrompt(prompt);
   }
 
   const closeCommit = useCallback(() => {
@@ -235,16 +257,23 @@ export default function App() {
   const running = current && actions.busy[current.path];
   const currentMissing = !!current && isMissing(statuses[current.path]);
   const changes = useChanges(current && !currentMissing ? current.path : null, current && statuses[current.path]);
+  const branches = useBranches(current && !currentMissing ? current.path : null, current && statuses[current.path]);
+  const currentEntry = current && statuses[current.path];
+  const currentStatus = currentEntry && "status" in currentEntry ? currentEntry.status : null;
   /** Whether the Commit dialog is showing; the Repo view behind it is inert exactly then. */
   const commitShown = !!current && committing && !!changes.files && !showSettings;
   const fileSource = hoveredFile ?? (commitShown ? draft : null);
   const fileLines = useFileActionCommands(fileSource);
+  const branchSource: BranchAction | null =
+    hoveredBranch ?? (branchPrompt?.kind === "delete" ? { kind: "delete", name: branchPrompt.name } : null);
+  const branchLines = useCommandLines(branchSource, branchActionCommands);
 
   /** The Command Preview: what is being confirmed, pointed at, drafted or running. */
   function previewLines(): string[] | null {
     if (!current || showSettings) return null;
     if (confirmingPush) return [actions.commandFor("push")];
     if (hovered) return [actions.commandFor(hovered)];
+    if (branchSource) return branchLines;
     if (fileSource) {
       if (!fileLines) return null;
       return commitShown && previewPush ? [...fileLines, actions.commandFor("push")] : fileLines;
@@ -329,7 +358,7 @@ export default function App() {
                     running={running?.kind}
                     disabled={!actions.ready || currentMissing}
                     confirmingPush={confirmingPush}
-                    onConfirmingPush={setConfirmingPush}
+                    onConfirmingPush={askPush}
                     commandFor={actions.commandFor}
                     onPreview={setHovered}
                     onRun={(action) => {
@@ -340,6 +369,28 @@ export default function App() {
                     }}
                   />
                 </div>
+                {!currentMissing && (
+                  <div className="mb-4 flex w-full justify-center">
+                    <BranchPanel
+                      repoName={current.name}
+                      head={currentStatus?.head.kind === "branch" ? currentStatus.head.name : null}
+                      branches={branches.branches}
+                      error={branches.error}
+                      dirty={!!currentStatus?.dirty}
+                      busy={!!running}
+                      disabled={!actions.ready}
+                      prompt={branchPrompt}
+                      onPrompt={askBranch}
+                      onPreview={setHoveredBranch}
+                      onRun={(action) => {
+                        // A pending Push would otherwise push whichever branch this checks out.
+                        setConfirmingPush(false);
+                        markUsed(current);
+                        return actions.runBranch(current, action);
+                      }}
+                    />
+                  </div>
+                )}
                 {!currentMissing && (
                   <ChangesPanel
                     files={changes.files}
@@ -352,8 +403,9 @@ export default function App() {
                       return actions.runFile(current, action);
                     }}
                     onCommit={() => {
-                    // An unanswered Push confirmation would otherwise still take y/n from the Commit Message.
+                    // An unanswered Push or delete confirmation would otherwise still take y/n from the Commit Message.
                     setConfirmingPush(false);
+                    setBranchPrompt(null);
                     setCommitting(true);
                   }}
                   />

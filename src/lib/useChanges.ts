@@ -48,20 +48,28 @@ export function useChanges(path: string | null, version: unknown) {
 
 /** The exact command lines of `action`, from the back end; null until known or when it can't run. */
 export function useFileActionCommands(action: FileAction | null): string[] | null {
+  return useCommandLines(action, fileActionCommands);
+}
+
+/**
+ * The exact command lines of `action` as `load` reads them from the back end;
+ * null until known or when it can't run. `load` must be a stable function.
+ */
+export function useCommandLines<T>(action: T | null, load: (action: T) => Promise<string[]>): string[] | null {
   const key = action ? JSON.stringify(action) : null;
   const [loaded, setLoaded] = useState<{ key: string; lines: string[] | null } | null>(null);
 
   useEffect(() => {
     if (!key) return;
     let live = true;
-    fileActionCommands(JSON.parse(key) as FileAction).then(
+    load(JSON.parse(key) as T).then(
       (lines) => live && setLoaded({ key, lines }),
       () => live && setLoaded({ key, lines: null }),
     );
     return () => {
       live = false;
     };
-  }, [key]);
+  }, [key, load]);
 
   return loaded && loaded.key === key ? loaded.lines : null;
 }

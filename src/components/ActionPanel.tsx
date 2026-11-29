@@ -3,6 +3,7 @@ import { ArrowDownToLine, ArrowUpFromLine, CloudDownload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { Action } from "@/lib/api";
+import { isEditable } from "@/lib/utils";
 
 const ACTIONS: { action: Action; label: string; running: string; icon: React.ReactNode }[] = [
   { action: "fetch", label: "Fetch", running: "Fetching…", icon: <CloudDownload /> },
@@ -86,13 +87,5 @@ export function ActionPanel(props: Props) {
         </div>
       )}
     </div>
-  );
-}
-
-/** Whether keys pressed in `target` are text entry rather than shortcuts. */
-function isEditable(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
   );
 }

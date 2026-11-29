@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::actions::{self, Action, ActionRun};
+use crate::branches::{self, BranchAction};
 use crate::changes::{self, ChangedFile, FileAction, UnfinishedMerge};
 use crate::git::GitError;
 use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, RepoSort, Settings, StateError};
@@ -257,4 +258,35 @@ pub async fn run_file_action(
     validate(&action)?;
     let _busy = start_action(&path, true, &list, &busy)?;
     Ok(blocking(move || changes::run_file_action(Path::new(&path), &action)).await??)
+}
+
+/// A Repo's local branches, read on a worker thread.
+#[tauri::command]
+pub async fn repo_branches(path: String) -> Result<Vec<String>, UiError> {
+    Ok(blocking(move || branches::list_branches(Path::new(&path))).await??)
+}
+
+fn validate_branch(action: &BranchAction) -> Result<(), UiError> {
+    action.validate().map_err(|message| UiError { kind: "invalid", message: message.into() })
+}
+
+/// The Command Preview of a Branch Action: each step's command line.
+#[tauri::command]
+pub fn branch_action_commands(action: BranchAction) -> Result<Vec<String>, UiError> {
+    validate_branch(&action)?;
+    Ok(action.command_lines())
+}
+
+/// Runs a Branch Action (create, switch, delete) like `run_file_action`.
+/// Returns a run per step that ran; a failed step stops the rest.
+#[tauri::command]
+pub async fn run_branch_action(
+    path: String,
+    action: BranchAction,
+    list: ListState<'_>,
+    busy: tauri::State<'_, BusyRepos>,
+) -> Result<Vec<ActionRun>, UiError> {
+    validate_branch(&action)?;
+    let _busy = start_action(&path, true, &list, &busy)?;
+    Ok(blocking(move || branches::run_branch_action(Path::new(&path), &action)).await??)
 }
