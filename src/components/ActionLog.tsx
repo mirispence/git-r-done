@@ -43,10 +43,10 @@ export function ActionLog({ entries }: { entries: LogEntry[] }) {
                   className={cn(
                     "ml-auto",
                     entry.state === "failed" && "text-destructive",
-                    entry.state === "running" && "text-muted-foreground",
+                    (entry.state === "running" || entry.state === "skipped") && "text-muted-foreground",
                   )}
                 >
-                  {entry.state === "running" ? "running…" : entry.state === "ok" ? "done" : "failed"}
+                  {entry.state === "running" ? "running…" : entry.state === "ok" ? "done" : entry.state}
                 </span>
               </p>
               {entry.explanation && <p className="py-1 font-sans text-destructive">{entry.explanation}</p>}

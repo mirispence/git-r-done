@@ -29,8 +29,43 @@ impl Action {
 
     /// The Command Preview: the exact command line this Action runs.
     pub fn command_line(self) -> String {
-        format!("git {}", self.args().join(" "))
+        command_line(self.args())
     }
+}
+
+/// How `git <args>` reads on a PowerShell 7.3+ command line, so it can be
+/// copied and run by hand (ADR 0001): an argument holding anything but plain
+/// path characters is single-quoted, which PowerShell takes literally, with
+/// its single quotes (curly ones too) doubled. (Windows PowerShell 5.1 drops double quotes
+/// inside an argument on the way to git, so it is not the target.)
+pub fn command_line<S: AsRef<str>>(args: &[S]) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=+".contains(c);
+    let mut line = String::from("git");
+    for arg in args {
+        let arg = arg.as_ref();
+        line.push(' ');
+        if !arg.is_empty() && arg.chars().all(plain) {
+            line.push_str(arg);
+        } else {
+            line.push('\'');
+            // PowerShell ends a single-quoted string at any of these; doubling one keeps it.
+            for c in arg.chars() {
+                if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+                    line.push(c);
+                }
+                line.push(c);
+            }
+            line.push('\'');
+        }
+    }
+    line
+}
+
+/// Runs `git <args>` in the Repo at `root` as one step of an Action.
+pub(crate) fn run_step(root: &Path, args: &[String]) -> Result<ActionRun, StatusError> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (ok, output) = git::run_combined(root, &args).map_err(git::GitError::from)?;
+    Ok(ActionRun { command: command_line(&args), ok, output, explanation: None })
 }
 
 /// What running an Action produced, for the log.

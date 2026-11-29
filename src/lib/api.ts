@@ -99,6 +99,50 @@ export function runAction(path: string, action: Action, userTriggered: boolean):
   return invoke<ActionRun>("run_action", { path, action, userTriggered });
 }
 
+/** How a file differs from the last commit. */
+export type Change = "modified" | "added" | "deleted" | "renamed" | "copied" | "untracked" | "conflicted";
+
+/** One changed file, by its path from the Repo's root. */
+export type ChangedFile = {
+  path: string;
+  /** The path a renamed or copied file came from. */
+  origPath: string | null;
+  change: Change;
+  /** Whether some of the change is staged. */
+  staged: boolean;
+  /** Whether some of the change is not staged (always, for untracked files). */
+  unstaged: boolean;
+};
+
+/** A Repo's changed files, untracked ones included. Rejects with kind "missing" for a Missing Repo. */
+export function repoChanges(path: string): Promise<ChangedFile[]> {
+  return invoke<ChangedFile[]>("repo_changes", { path });
+}
+
+/**
+ * An Action on some of a Repo's changed files. Commit commits exactly `paths`,
+ * whatever else is staged; `untracked` names those of them git doesn't track
+ * yet, which are added first.
+ */
+export type FileAction =
+  | { kind: "stage"; paths: string[] }
+  | { kind: "unstage"; paths: string[] }
+  | { kind: "commit"; paths: string[]; untracked: string[]; message: string };
+
+/** The Command Preview of a file Action, one line per step. Rejects with kind "invalid" for no files or an empty Commit Message. */
+export function fileActionCommands(action: FileAction): Promise<string[]> {
+  return invoke<string[]>("file_action_commands", { action });
+}
+
+/**
+ * Runs a file Action on a Repo; it counts as used. Resolves with a run per
+ * step that ran, a failed step stopping the rest. Rejects like `runAction`,
+ * and with kind "refused" for a Commit during a merge, cherry-pick or revert.
+ */
+export function runFileAction(path: string, action: FileAction): Promise<ActionRun[]> {
+  return invoke<ActionRun[]>("run_file_action", { path, action });
+}
+
 /** Opens the folder picker; null when cancelled. */
 export async function pickFolder(title: string): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title });

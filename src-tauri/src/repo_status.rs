@@ -39,6 +39,9 @@ pub enum StatusError {
     /// A Missing Repo: its folder is gone or is no longer a git repository.
     #[error("{path} is gone or is no longer a git repository")]
     Missing { path: String },
+    /// An Action that can't run in the Repo's current state; nothing was changed.
+    #[error("{reason}")]
+    Refused { reason: String },
     #[error(transparent)]
     Git(#[from] GitError),
 }

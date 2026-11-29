@@ -39,6 +39,10 @@
   --brand: #d97757;
   --brand-foreground: #ffffff;
   --brand-soft: #fbeee8;
+  /* Changed-file kinds. */
+  --change-added: oklch(0.527 0.154 150.069);
+  --change-modified: oklch(0.555 0.163 48.998);
+  --change-renamed: oklch(0.5 0.134 242.749);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -69,6 +73,9 @@
     --brand: #e08a6c;
     --brand-foreground: #ffffff;
     --brand-soft: #3a241c;
+    --change-added: oklch(0.765 0.177 163.223);
+    --change-modified: oklch(0.828 0.189 84.429);
+    --change-renamed: oklch(0.746 0.16 232.661);
   }
 }
 
@@ -106,6 +113,9 @@
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
   --color-brand-soft: var(--brand-soft);
+  --color-change-added: var(--change-added);
+  --color-change-modified: var(--change-modified);
+  --color-change-renamed: var(--change-renamed);
 }
 
 @layer base {
