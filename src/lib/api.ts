@@ -230,6 +230,49 @@ export function runHistoryAction(path: string, action: HistoryAction): Promise<A
   return invoke<ActionRun[]>("run_history_action", { path, action });
 }
 
+/** What the PR flow needs to know of a Repo: its Main Branch (null if none) and latest Commit Message's subject (null before the first commit). */
+export type PrInfo = { mainBranch: string | null; latestCommit: string | null };
+
+/** Reads a Repo's PrInfo. Rejects with kind "missing" for a Missing Repo. */
+export function prInfo(path: string): Promise<PrInfo> {
+  return invoke<PrInfo>("pr_info", { path });
+}
+
+/**
+ * An Action of the PR flow. StartTaskBranch switches to the Main Branch,
+ * pulls it, then creates and switches to a Task Branch named
+ * `<issue>-<slug of name>` (or just the slug). OpenPr pushes the current
+ * branch with its upstream, then runs `gh pr create` into the Main Branch
+ * with exactly this title and body. BackToMain switches to the Main Branch
+ * and pulls it.
+ */
+export type PrAction =
+  | { kind: "startTaskBranch"; issue: number | null; name: string }
+  | { kind: "openPr"; title: string; body: string }
+  | { kind: "backToMain" };
+
+/**
+ * The Command Preview of a PR flow Action on a Repo, one line per step. Rejects with kind "invalid" for a name with
+ * no letter or digit, issue 0 or an empty title, and "refused" when the Repo has no Main Branch.
+ */
+export function prActionCommands(path: string, action: PrAction): Promise<string[]> {
+  return invoke<string[]>("pr_action_commands", { path, action });
+}
+
+/**
+ * Runs a PR flow Action on a Repo; it counts as used. Resolves and rejects like `runFileAction`; "refused" also
+ * covers a Repo with no Main Branch, and opening a PR from the Main Branch or a detached HEAD.
+ */
+export function runPrAction(path: string, action: PrAction): Promise<ActionRun[]> {
+  return invoke<ActionRun[]>("run_pr_action", { path, action });
+}
+
+/** The PR link in what `gh pr create` printed: its last https URL; null if none. */
+export function prLink(output: string): string | null {
+  const links = output.match(/https:\/\/\S+/g);
+  return links ? links[links.length - 1] : null;
+}
+
 /** Opens the folder picker; null when cancelled. */
 export async function pickFolder(title: string): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title });

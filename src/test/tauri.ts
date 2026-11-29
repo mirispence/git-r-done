@@ -7,6 +7,7 @@ import type {
   FileAction,
   HistoryAction,
   MergeKind,
+  PrAction,
   Repo,
   RepoSort,
   RepoStatus,
@@ -54,7 +55,12 @@ type Backend = {
   branches?: Record<string, string[]>;
   /** How each History Action ends per path; unlisted ones succeed with no output. `changes` replaces the Repo's changed files. */
   history?: Record<string, Partial<Record<HistoryAction["kind"], HistoryResult>>>;
+  /** The PR flow per path; unlisted paths have Main Branch main, no commits and no PR link. */
+  pr?: Record<string, FakePr>;
 };
+
+/** The fake's PR flow on a Repo: its Main Branch, latest Commit Message, and the link gh prints. */
+export type FakePr = { mainBranch?: string | null; latestCommit?: string | null; url?: string };
 
 /** How the fake runs a History Action. */
 export type HistoryResult = { ok: boolean; output: string; explanation: string | null; changes?: ChangedFile[] };
@@ -110,6 +116,25 @@ export function fakeHistoryCommands(action: HistoryAction): string[] {
   }
 }
 
+/** The fake's Command Preview for a PR flow Action, one line per step. */
+export function fakePrCommands(action: PrAction, main: string): string[] {
+  const quote = (s: string) => (/^[\w./:=+-]+$/.test(s) ? s : `'${s.replace(/'/g, "''")}'`);
+  const back = [`git switch ${main}`, "git pull --ff-only"];
+  switch (action.kind) {
+    case "startTaskBranch": {
+      const slug = action.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      return [...back, `git switch -c ${action.issue ? `${action.issue}-${slug}` : slug}`];
+    }
+    case "openPr":
+      return [
+        "git push --set-upstream origin HEAD",
+        `gh pr create --base ${main} --title ${quote(action.title)} --body ${quote(action.body)}`,
+      ];
+    case "backToMain":
+      return back;
+  }
+}
+
 const isUnder = (path: string, root: string) => path.startsWith(`${root}\\`);
 
 /** A fake back end holding a Repo List. Returns its live state. */
@@ -125,6 +150,7 @@ export function backend({
   sort = "lastUsed",
   branches = {},
   history = {},
+  pr = {},
 }: Backend = {}) {
   const state = { repos, scanRoots, excluded, found, changes, unfinished, sort, branches };
   const branchesOf = (path: string) => state.branches[path] ?? ["main"];
@@ -137,6 +163,18 @@ export function backend({
     const { changes, ...result } = history[path]?.[action.kind] ?? { ok: true, output: "", explanation: null };
     if (changes) state.changes[path] = changes;
     return [{ command: fakeHistoryCommands(action)[0], ...result }];
+  };
+  const prOf = (path: string) => ({ mainBranch: "main", latestCommit: null, url: "", ...pr[path] });
+  const prAction = (path: string, action: PrAction) => {
+    const { mainBranch, url } = prOf(path);
+    if (!mainBranch) throw { kind: "refused", message: "This Repo has no Main Branch." };
+    const lines = fakePrCommands(action, mainBranch);
+    return lines.map((command, i) => ({
+      command,
+      ok: true,
+      output: action.kind === "openPr" && i === lines.length - 1 ? `Creating pull request\n${url}` : "",
+      explanation: null,
+    }));
   };
   const listed = () => state.repos.map(({ path, name, lastUsed }) => ({ path, name, lastUsed }));
   const settings = () => ({ scanRoots: [...state.scanRoots], excluded: [...state.excluded] });
@@ -231,6 +269,17 @@ export function backend({
         return fakeHistoryCommands(args!.action as HistoryAction);
       case "run_history_action":
         return historyAction(path, args!.action as HistoryAction);
+      case "pr_info": {
+        const { mainBranch, latestCommit } = prOf(path);
+        return { mainBranch, latestCommit };
+      }
+      case "pr_action_commands": {
+        const { mainBranch } = prOf(path);
+        if (!mainBranch) throw { kind: "refused", message: "This Repo has no Main Branch." };
+        return fakePrCommands(args!.action as PrAction, mainBranch);
+      }
+      case "run_pr_action":
+        return prAction(path, args!.action as PrAction);
     }
     throw new Error(`unexpected command ${command}`);
   });

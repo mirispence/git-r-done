@@ -13,9 +13,9 @@ pub enum GitError {
     Failed(String),
 }
 
-/// A `git` command in `dir`, ready to run.
-fn command(dir: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new("git");
+/// A `program` (git or gh) command in `dir`, ready to run.
+fn command_of(program: &str, dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(program);
     cmd.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1");
     #[cfg(windows)]
     {
@@ -26,10 +26,20 @@ fn command(dir: &Path, args: &[&str]) -> Command {
     cmd
 }
 
+/// A `git` command in `dir`, ready to run.
+fn command(dir: &Path, args: &[&str]) -> Command {
+    command_of("git", dir, args)
+}
+
 /// Runs git in `dir` for an Action: whether it succeeded, and its stdout and
 /// stderr together (git reports progress and most failures on stderr).
 pub fn run_combined(dir: &Path, args: &[&str]) -> std::io::Result<(bool, String)> {
-    let out = command(dir, args).output()?;
+    run_program_combined("git", dir, args)
+}
+
+/// Like `run_combined`, for `program` (git or gh).
+pub fn run_program_combined(program: &str, dir: &Path, args: &[&str]) -> std::io::Result<(bool, String)> {
+    let out = command_of(program, dir, args).output()?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     Ok((out.status.success(), text.trim_end().to_string()))

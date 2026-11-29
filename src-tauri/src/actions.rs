@@ -39,8 +39,14 @@ impl Action {
 /// its single quotes (curly ones too) doubled. (Windows PowerShell 5.1 drops double quotes
 /// inside an argument on the way to git, so it is not the target.)
 pub fn command_line<S: AsRef<str>>(args: &[S]) -> String {
+    program_line("git", args)
+}
+
+/// How `<program> <args>` reads on a PowerShell 7.3+ command line, quoted as
+/// `command_line` quotes git's.
+pub fn program_line<S: AsRef<str>>(program: &str, args: &[S]) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=+".contains(c);
-    let mut line = String::from("git");
+    let mut line = String::from(program);
     for arg in args {
         let arg = arg.as_ref();
         line.push(' ');
@@ -63,9 +69,14 @@ pub fn command_line<S: AsRef<str>>(args: &[S]) -> String {
 
 /// Runs `git <args>` in the Repo at `root` as one step of an Action.
 pub(crate) fn run_step(root: &Path, args: &[String]) -> Result<ActionRun, StatusError> {
+    run_program_step(root, "git", args)
+}
+
+/// Runs `<program> <args>` (git or gh) in the Repo at `root` as one step of an Action.
+pub(crate) fn run_program_step(root: &Path, program: &str, args: &[String]) -> Result<ActionRun, StatusError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (ok, output) = git::run_combined(root, &args).map_err(git::GitError::from)?;
-    Ok(ActionRun { command: command_line(&args), ok, output, explanation: None })
+    let (ok, output) = git::run_program_combined(program, root, &args).map_err(git::GitError::from)?;
+    Ok(ActionRun { command: program_line(program, &args), ok, output, explanation: None })
 }
 
 /// What running an Action produced, for the log.

@@ -15,8 +15,9 @@ import { ActionLog } from "@/components/ActionLog";
 import { ActionPanel } from "@/components/ActionPanel";
 import { BranchPanel, type BranchPrompt } from "@/components/BranchPanel";
 import { ChangesPanel } from "@/components/ChangesPanel";
-import { CommitDialog } from "@/components/CommitDialog";
+import { CommitDialog, type AfterCommit } from "@/components/CommitDialog";
 import { HistoryPanel } from "@/components/HistoryPanel";
+import { PrPanel, type PrDraft } from "@/components/PrPanel";
 import { Button } from "@/components/ui/button";
 import { RepoList, RepoListControls } from "@/components/RepoList";
 import { SettingsView } from "@/components/SettingsView";
@@ -30,6 +31,7 @@ import {
   historyActionCommands,
   listRepos,
   pickFolder,
+  prActionCommands,
   removeRepo,
   removeScanRoot,
   rescan,
@@ -39,12 +41,14 @@ import {
   type BranchAction,
   type FileAction,
   type HistoryAction,
+  type PrAction,
   type Repo,
   type RepoSort,
   type Settings,
 } from "@/lib/api";
 import { useActions } from "@/lib/useActions";
 import { useBranches } from "@/lib/useBranches";
+import { usePrInfo } from "@/lib/usePrInfo";
 import { useChanges, useCommandLines, useFileActionCommands } from "@/lib/useChanges";
 import { filterRepos, sortRepos } from "@/lib/repoSort";
 import { isMissing, useRepoStatuses } from "@/lib/useRepoStatuses";
@@ -87,6 +91,10 @@ export default function App() {
   const [branchPrompt, setBranchPrompt] = useState<BranchPrompt | null>(null);
   /** The History Action under the pointer or focus, for the Command Preview. */
   const [hoveredHistory, setHoveredHistory] = useState<HistoryAction | null>(null);
+  /** The PR flow Action under the pointer or focus, for the Command Preview. */
+  const [hoveredPr, setHoveredPr] = useState<PrAction | null>(null);
+  /** The PR being written, while the PR form is open. */
+  const [prDraft, setPrDraft] = useState<PrDraft | null>(null);
   /** The file Action under the pointer or focus, for the Command Preview. */
   const [hoveredFile, setHoveredFile] = useState<FileAction | null>(null);
   /** Whether the Commit dialog is open. */
@@ -211,6 +219,8 @@ export default function App() {
     setHoveredFile(null);
     setHoveredBranch(null);
     setHoveredHistory(null);
+    setHoveredPr(null);
+    setPrDraft(null);
     setBranchPrompt(null);
     closeCommit();
   }
@@ -234,15 +244,33 @@ export default function App() {
     setPreviewPush(false);
   }, []);
 
-  /** Commits; once the commit is in, closes the dialog and, for Commit & Push, asks before pushing. */
-  async function onCommit(repo: Repo, commit: FileAction, push: boolean) {
+  /**
+   * Commits; once the commit is in, closes the dialog and, for Commit & Push,
+   * asks before pushing, or for Commit, Push & Open PR, opens the PR form
+   * titled with the Commit Message's first line.
+   */
+  async function onCommit(repo: Repo, commit: FileAction, then: AfterCommit) {
     // The clicked button is disabled now, so it won't report leaving.
     setPreviewPush(false);
     markUsed(repo);
     const ok = await actions.runFile(repo, commit);
     if (!ok || selectedRef.current !== repo.path) return;
     closeCommit();
-    if (push) setConfirmingPush(true);
+    if (then === "push") setConfirmingPush(true);
+    if (then === "pr" && "message" in commit) setPrDraft({ title: commit.message.split(/\r?\n/)[0].trim(), body: "" });
+  }
+
+  /**
+   * Runs a PR flow Action. An opened PR closes the PR form, unless the user
+   * has moved to another Repo meanwhile, whose own draft it must not touch.
+   */
+  async function onPr(repo: Repo, action: PrAction) {
+    // A pending Push would otherwise push whichever branch this checks out.
+    setConfirmingPush(false);
+    markUsed(repo);
+    const result = await actions.runPr(repo, action);
+    if (result.ok && action.kind === "openPr" && selectedRef.current === repo.path) setPrDraft(null);
+    return result;
   }
 
   /** Abandons the Unfinished Merge; once that's done, closes the dialog. */
@@ -264,6 +292,7 @@ export default function App() {
   const currentMissing = !!current && isMissing(statuses[current.path]);
   const changes = useChanges(current && !currentMissing ? current.path : null, current && statuses[current.path]);
   const branches = useBranches(current && !currentMissing ? current.path : null, current && statuses[current.path]);
+  const pr = usePrInfo(current && !currentMissing ? current.path : null, current && statuses[current.path]);
   const currentEntry = current && statuses[current.path];
   const currentStatus = currentEntry && "status" in currentEntry ? currentEntry.status : null;
   /** Whether the Commit dialog is showing; the Repo view behind it is inert exactly then. */
@@ -274,6 +303,12 @@ export default function App() {
     hoveredBranch ?? (branchPrompt?.kind === "delete" ? { kind: "delete", name: branchPrompt.name } : null);
   const branchLines = useCommandLines(branchSource, branchActionCommands);
   const historyLines = useCommandLines(hoveredHistory, historyActionCommands);
+  const currentPath = current?.path;
+  const loadPrLines = useCallback(
+    (action: PrAction) => (currentPath ? prActionCommands(currentPath, action) : Promise.resolve([])),
+    [currentPath],
+  );
+  const prLines = useCommandLines(hoveredPr, loadPrLines);
 
   /** The Command Preview: what is being confirmed, pointed at, drafted or running. */
   function previewLines(): string[] | null {
@@ -282,6 +317,7 @@ export default function App() {
     if (hovered) return [actions.commandFor(hovered)];
     if (branchSource) return branchLines;
     if (hoveredHistory) return historyLines;
+    if (hoveredPr) return prLines;
     if (fileSource) {
       if (!fileLines) return null;
       return commitShown && previewPush ? [...fileLines, actions.commandFor("push")] : fileLines;
@@ -416,6 +452,33 @@ export default function App() {
                   </div>
                 )}
                 {!currentMissing && (
+                  <div className="mb-4 flex w-full justify-center">
+                    <PrPanel
+                      // Each Repo starts with no PR link shown, so one Repo's PR never shows for another.
+                      key={current.path}
+                      mainBranch={pr.info?.mainBranch ?? null}
+                      latestCommit={pr.info?.latestCommit ?? null}
+                      error={pr.error}
+                      known={pr.info !== null}
+                      dirty={!!currentStatus?.dirty}
+                      head={currentStatus?.head.kind === "branch" ? currentStatus.head.name : null}
+                      busy={!!running}
+                      disabled={!actions.ready}
+                      draft={prDraft}
+                      onDraft={(draft) => {
+                        if (draft) {
+                          // An unanswered Push or delete confirmation would otherwise take y/n from the PR form.
+                          setConfirmingPush(false);
+                          setBranchPrompt(null);
+                        }
+                        setPrDraft(draft);
+                      }}
+                      onPreview={setHoveredPr}
+                      onRun={(action) => onPr(current, action)}
+                    />
+                  </div>
+                )}
+                {!currentMissing && (
                   <ChangesPanel
                     files={changes.files}
                     unfinished={changes.unfinished}
@@ -430,6 +493,7 @@ export default function App() {
                     // An unanswered Push or delete confirmation would otherwise still take y/n from the Commit Message.
                     setConfirmingPush(false);
                     setBranchPrompt(null);
+                    setPrDraft(null);
                     setCommitting(true);
                   }}
                   />
@@ -452,10 +516,15 @@ export default function App() {
               files={changes.files}
               unfinished={changes.unfinished}
               busy={!!running}
+              canOpenPr={
+                currentStatus?.head.kind === "branch" &&
+                !!pr.info?.mainBranch &&
+                currentStatus.head.name !== pr.info.mainBranch
+              }
               onDraft={setDraft}
               onPreviewPush={setPreviewPush}
               onPreview={setHoveredFile}
-              onSubmit={(commit, push) => onCommit(current, commit, push)}
+              onSubmit={(commit, then) => onCommit(current, commit, then)}
               onAbort={(abort) => onAbort(current, abort)}
               onCancel={closeCommit}
             />

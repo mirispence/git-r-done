@@ -6,15 +6,18 @@ import {
   errorMessage,
   fileActionCommands,
   historyActionCommands,
+  prActionCommands,
   runAction,
   runBranchAction,
   runFileAction,
   runHistoryAction,
+  runPrAction,
   type Action,
   type ActionRun,
   type BranchAction,
   type FileAction,
   type HistoryAction,
+  type PrAction,
   type Repo,
 } from "@/lib/api";
 
@@ -31,7 +34,7 @@ export type LogEntry = {
 
 /** What a Repo is running: which Action, and its commands once known. */
 export type Running = {
-  kind: Action | FileAction["kind"] | BranchAction["kind"] | HistoryAction["kind"];
+  kind: Action | FileAction["kind"] | BranchAction["kind"] | HistoryAction["kind"] | PrAction["kind"];
   commands: string[];
 };
 
@@ -186,6 +189,24 @@ export function useActions(onDone: (path: string) => void) {
   );
 
   /**
+   * Starts a Task Branch, opens a PR or goes back to the Main Branch. Resolves
+   * like `runHistory`; the PR link is read from the runs' output.
+   */
+  const runPr = useCallback(
+    async (repo: Repo, action: PrAction) => {
+      let runs: ActionRun[] = [];
+      const ok = await execute(
+        repo,
+        action.kind,
+        () => prActionCommands(repo.path, action),
+        async () => (runs = await runPrAction(repo.path, action)),
+      );
+      return { ok, runs };
+    },
+    [execute],
+  );
+
+  /**
    * Fetches every given Repo not already busy, a few at a time. Leaves Last
    * Used alone. Ignored while a previous Fetch all is still running.
    */
@@ -218,6 +239,7 @@ export function useActions(onDone: (path: string) => void) {
     runFile,
     runBranch,
     runHistory,
+    runPr,
     fetchAll,
     fetchingAll,
   };

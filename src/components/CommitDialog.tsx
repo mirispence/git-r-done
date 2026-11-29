@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { ArrowUpFromLine, GitCommitHorizontal, OctagonX } from "lucide-react";
+import { ArrowUpFromLine, GitCommitHorizontal, GitPullRequestArrow, OctagonX } from "lucide-react";
 
 import { ChangeBadge } from "@/components/ChangesPanel";
 import { Button } from "@/components/ui/button";
@@ -19,11 +19,17 @@ type Props = {
   onPreviewPush: (push: boolean) => void;
   /** An Action under the pointer or focus other than the commit (Abort), for the Command Preview. */
   onPreview: (action: FileAction | null) => void;
-  onSubmit: (commit: FileAction, push: boolean) => void;
+  /** Whether a PR can follow the commit: the Repo is on a Task Branch. */
+  canOpenPr: boolean;
+  /** Commits; `then` says what follows once the commit is in: a push, or the PR form. */
+  onSubmit: (commit: FileAction, then: AfterCommit) => void;
   /** Abandons the Unfinished Merge, once the user has confirmed. */
   onAbort: (abort: FileAction) => void;
   onCancel: () => void;
 };
+
+/** What follows a commit: nothing, a push (asked first), or the PR form (where the push and PR are run). */
+export type AfterCommit = "none" | "push" | "pr";
 
 /** Whether a file starts ticked: all do but conflicted ones, which may still hold conflict markers. */
 const tickedAtFirst = (file: ChangedFile) => file.change !== "conflicted";
@@ -33,10 +39,12 @@ const tickedAtFirst = (file: ChangedFile) => file.change !== "conflicted";
  * start with, untick one to leave it out. During an Unfinished Merge it
  * finishes that instead: git commits every file then, so none can be left
  * out, and conflicted ones must be resolved first. Commit & Push asks before
- * pushing once the commit is in.
+ * pushing once the commit is in; Commit, Push & Open PR opens the PR form
+ * once the commit is in, where the push and PR run.
  */
 export function CommitDialog(props: Props) {
-  const { repoName, files, unfinished, busy, onDraft, onPreviewPush, onPreview, onSubmit, onAbort, onCancel } = props;
+  const { repoName, files, unfinished, busy, canOpenPr, onDraft, onPreviewPush, onPreview, onSubmit, onAbort, onCancel } =
+    props;
   /** Files whose tick the user flipped. Kept by path, so a file that turns up later starts like the rest. */
   const [flipped, setFlipped] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState(unfinished?.message ?? "");
@@ -196,14 +204,25 @@ export function CommitDialog(props: Props) {
             <Button variant="ghost" onClick={onCancel}>
               Cancel
             </Button>
-            <Button variant="outline" disabled={!commit || busy} onClick={() => commit && onSubmit(commit, false)}>
+            <Button variant="outline" disabled={!commit || busy} onClick={() => commit && onSubmit(commit, "none")}>
               <GitCommitHorizontal />
               Commit
             </Button>
-            <Button disabled={!commit || busy} onClick={() => commit && onSubmit(commit, true)} {...pushPreview}>
+            <Button
+              variant={canOpenPr ? "outline" : "default"}
+              disabled={!commit || busy}
+              onClick={() => commit && onSubmit(commit, "push")}
+              {...pushPreview}
+            >
               <ArrowUpFromLine />
               Commit &amp; Push
             </Button>
+            {canOpenPr && (
+              <Button disabled={!commit || busy} onClick={() => commit && onSubmit(commit, "pr")}>
+                <GitPullRequestArrow />
+                Commit, Push &amp; Open PR…
+              </Button>
+            )}
           </div>
         )}
       </div>
