@@ -258,6 +258,15 @@ describe("Commit dialog", () => {
     expect(screen.getByRole("main")).not.toHaveAttribute("inert");
   });
 
+  it("leaves Settings usable when opened over the dialog", async () => {
+    await openCommitDialog();
+
+    await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+
+    expect(screen.queryByRole("dialog", { name: "Commit" })).not.toBeInTheDocument();
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+  });
+
   it("closes on Cancel without committing", async () => {
     const dialog = await openCommitDialog();
 

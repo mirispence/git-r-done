@@ -190,7 +190,9 @@ export default function App() {
   const running = current && actions.busy[current.path];
   const currentMissing = !!current && isMissing(statuses[current.path]);
   const changes = useChanges(current && !currentMissing ? current.path : null, current && statuses[current.path]);
-  const fileSource = hoveredFile ?? (committing ? draft : null);
+  /** Whether the Commit dialog is showing; the Repo view behind it is inert exactly then. */
+  const commitShown = !!current && committing && !!changes.files && !showSettings;
+  const fileSource = hoveredFile ?? (commitShown ? draft : null);
   const fileLines = useFileActionCommands(fileSource);
 
   /** The Command Preview: what is being confirmed, pointed at, drafted or running. */
@@ -200,7 +202,7 @@ export default function App() {
     if (hovered) return [actions.commandFor(hovered)];
     if (fileSource) {
       if (!fileLines) return null;
-      return committing && previewPush ? [...fileLines, actions.commandFor("push")] : fileLines;
+      return commitShown && previewPush ? [...fileLines, actions.commandFor("push")] : fileLines;
     }
     return running?.commands.length ? running.commands : null;
   }
@@ -252,7 +254,7 @@ export default function App() {
         <div className="relative flex min-h-0 flex-1 flex-col">
           <main
             // Behind the Commit dialog nothing can be focused or clicked, so no hidden Action runs meanwhile.
-            inert={committing}
+            inert={commitShown}
             className={cn(
               "flex flex-1 flex-col items-center gap-2 overflow-y-auto p-6 text-muted-foreground",
               // Settings and a Repo's changes can outgrow the window; centring would push their top out of scroll reach.
@@ -311,7 +313,7 @@ export default function App() {
               <p>{repos.length ? "Select a Repo." : "Add a Repo or a Scan Root to get started."}</p>
             )}
           </main>
-          {current && committing && changes.files && !showSettings && (
+          {commitShown && current && changes.files && (
             <CommitDialog
               key={current.path}
               repoName={current.name}
