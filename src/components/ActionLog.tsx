@@ -38,7 +38,7 @@ export function ActionLog({ entries }: { entries: LogEntry[] }) {
             <div key={entry.id} className="py-1.5">
               <p className="flex gap-2">
                 <span className="text-muted-foreground">{entry.repo}</span>
-                <span className="text-foreground">$ {entry.command}</span>
+                <span className="text-foreground">{entry.command.startsWith("#") ? entry.command : `$ ${entry.command}`}</span>
                 <span
                   className={cn(
                     "ml-auto",

@@ -109,6 +109,10 @@ export default function App() {
   const [previewPush, setPreviewPush] = useState(false);
   /** The folder whose Setup checks are showing, and how many times one was picked, so picking it again re-checks. */
   const [setup, setSetup] = useState<{ folder: string; pick: number } | null>(null);
+  /** The Setup plan's commands while it is confirmed or run, for the Command Preview. */
+  const [setupPreview, setSetupPreview] = useState<string[] | null>(null);
+  /** A folder Add Repo was given that isn't a Repo yet, offered for Setup instead. */
+  const [offerSetup, setOfferSetup] = useState<string | null>(null);
   /** The selected Repo, read after an await to tell whether the user has moved on. */
   const selectedRef = useRef<string | null>(null);
 
@@ -188,17 +192,28 @@ export default function App() {
   async function onAddRepo() {
     const folder = await pickFolder("Add Repo");
     if (!folder) return;
+    setOfferSetup(null);
     await run(async () => {
-      const repo = await addRepo(folder);
-      await showList(listRepos);
-      select(repo.path);
+      try {
+        const repo = await addRepo(folder);
+        await showList(listRepos);
+        select(repo.path);
+      } catch (e) {
+        if (typeof e === "object" && e !== null && "kind" in e && e.kind === "notARepoRoot") setOfferSetup(folder);
+        else throw e;
+      }
     });
   }
 
   /** Picks a folder and shows its Setup checks in place of the selected Repo. */
   async function onSetUpFolder() {
     const folder = await pickFolder("Set Up Folder");
-    if (!folder) return;
+    if (folder) setUp(folder);
+  }
+
+  /** Shows the Setup checks of `folder` in place of the selected Repo; picking a folder again re-checks. */
+  function setUp(folder: string) {
+    setOfferSetup(null);
     selectedRef.current = null;
     setSelected(null);
     setShowSettings(false);
@@ -254,6 +269,7 @@ export default function App() {
     setSelected(path);
     setShowSettings(false);
     setSetup(null);
+    setOfferSetup(null);
     setConfirmingPush(false);
     setHovered(null);
     setHoveredFile(null);
@@ -352,6 +368,7 @@ export default function App() {
 
   /** The Command Preview: what is being confirmed, pointed at, drafted or running. */
   function previewLines(): string[] | null {
+    if (setup && !showSettings) return setupPreview;
     if (!current || showSettings) return null;
     if (confirmingPush) return [actions.commandFor("push")];
     if (hovered) return [actions.commandFor(hovered)];
@@ -410,6 +427,23 @@ export default function App() {
             {error}
           </p>
         )}
+        {offerSetup && (
+          <div role="alert" className="mx-3 mb-2 flex flex-col gap-1 rounded-md bg-accent px-2 py-1.5 text-xs">
+            <p>
+              <span className="font-mono">{offerSetup}</span> is not the root folder of a git repository. Setup can make
+              it one.
+            </p>
+            <span className="flex gap-1">
+              <Button size="sm" onClick={() => setUp(offerSetup)}>
+                <FolderCog />
+                Set it up…
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setOfferSetup(null)}>
+                Dismiss
+              </Button>
+            </span>
+          </div>
+        )}
         <RepoListControls sort={sort} onSort={onSort} filter={filter} onFilter={setFilter} />
         {repos.length > 0 && shown.length === 0 && (
           <p className="px-3 text-xs text-muted-foreground">No Repo names match “{filter.trim()}”.</p>
@@ -433,7 +467,13 @@ export default function App() {
               <SetupPanel
                 key={setup.pick}
                 folder={setup.folder}
-                onLog={(runs) => actions.record(setup.folder.split(/[\\/]/).filter(Boolean).pop() ?? setup.folder, runs)}
+                onLog={(runs) => actions.record(folderName(setup.folder), runs)}
+                onPreview={setSetupPreview}
+                onRun={async (facts, answers) => {
+                  const done = await actions.runSetup(setup.folder, folderName(setup.folder), facts, answers);
+                  if (done?.repo) await run(() => showList(listRepos));
+                  return done;
+                }}
               />
             ) : current ? (
               <>
@@ -588,7 +628,7 @@ export default function App() {
           {previewed ? (
             previewed.map((line, i) => (
               <p key={i} className="whitespace-pre-wrap text-foreground">
-                $ {line}
+                {line.startsWith("#") ? line : `$ ${line}`}
               </p>
             ))
           ) : (
@@ -598,6 +638,11 @@ export default function App() {
       </div>
     </div>
   );
+}
+
+/** A folder's own name, the last part of its path. */
+function folderName(folder: string): string {
+  return folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
 }
 
 type IconButtonProps = {

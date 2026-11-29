@@ -1,11 +1,17 @@
-//! Setup checks: what Setup would find in a folder, read before anything is
-//! changed (the read-only half of the earlier `git_init_tool.py`). Every
-//! command here only reads: none writes files or git state, and `status`
-//! runs with `--no-optional-locks`, so it doesn't even refresh the index.
+//! Setup: turning a plain folder into a Repo, ported from the earlier
+//! `git_init_tool.py`.
+//!
+//! First the Setup checks: what Setup would find in the folder, read before
+//! anything is changed. Every check command only reads: none writes files or
+//! git state, and `status` runs with `--no-optional-locks`, so it doesn't even
+//! refresh the index. Then the Setup plan, built from what the checks found
+//! and the user's answers, and run step by step, stopping at the first
+//! failure with nothing undone.
 
+use std::io::Write;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::actions::{ActionRun, program_line};
 use crate::git;
@@ -35,7 +41,7 @@ fn check(level: Level, text: impl Into<String>) -> Check {
 }
 
 /// A kind of project, recognised by its files, whose `.gitignore` template Setup uses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProjectType {
     Laravel,
     Node,
@@ -44,7 +50,7 @@ pub enum ProjectType {
 }
 
 /// A file GitHub would reject for its size, by its path from the folder (with `/`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LargeFile {
     pub path: String,
@@ -52,7 +58,7 @@ pub struct LargeFile {
 }
 
 /// What the checks learned of a folder that Setup can work on.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderFacts {
     /// Whether the folder is already the root of a git repository.
@@ -569,6 +575,374 @@ fn same_path(a: &Path, b: &Path) -> bool {
     matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
+// ------------------------------------------------------------ Setup plan and run
+
+/// The `.gitignore` lines for one project type.
+fn gitignore_template(kind: ProjectType) -> &'static [&'static str] {
+    match kind {
+        ProjectType::Laravel => &[
+            "/vendor",
+            "/node_modules",
+            ".env",
+            ".env.backup",
+            "/storage/*.key",
+            "/public/hot",
+            "/public/storage",
+            ".phpunit.result.cache",
+            "/storage/framework/cache/*",
+            "/storage/framework/sessions/*",
+            "/storage/framework/views/*",
+            "/storage/framework/testing/*",
+            "/storage/logs/*.log",
+            "/bootstrap/cache/*.php",
+        ],
+        ProjectType::Node => &["node_modules", "dist", "build", ".env"],
+        ProjectType::Python => &["__pycache__", ".venv", "venv", "*.pyc", ".env", "dist", "build"],
+        ProjectType::Rust => &["/target"],
+    }
+}
+
+/// The `.gitignore` sections every new one gets, after the project types'.
+const GITIGNORE_ALWAYS: [(&str, &[&str]); 2] =
+    [("Environment", &[".env"]), ("OS / editor", &["Thumbs.db", ".DS_Store", ".vscode/", ".idea/"])];
+
+/// The text of a new `.gitignore` for these project types: a commented
+/// section per type, then `.env` and OS/editor entries. A line already
+/// written by an earlier section is left out; a section left empty is
+/// dropped whole.
+pub fn build_gitignore(types: &[ProjectType]) -> String {
+    let sections = types.iter().map(|&t| (format!("{t:?}"), gitignore_template(t)));
+    let always = GITIGNORE_ALWAYS.iter().map(|&(title, lines)| (title.to_owned(), lines));
+    let mut seen: Vec<&str> = Vec::new();
+    let mut out = String::new();
+    for (title, lines) in sections.chain(always) {
+        let new: Vec<&str> = lines.iter().copied().filter(|l| !seen.contains(l)).collect();
+        if new.is_empty() {
+            continue;
+        }
+        seen.extend(&new);
+        out.push_str(&format!("# {title}\n"));
+        for line in new {
+            out.push_str(line);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The user's answers to Setup's questions, all given before anything runs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupAnswers {
+    /// The GitHub repository to create; unused when origin is set or a repository is linked.
+    pub name: String,
+    /// Whether a created GitHub repository is private.
+    pub private: bool,
+    /// Whether to add `.env` to an existing `.gitignore` that doesn't ignore it.
+    pub append_env: bool,
+    /// The Commit Message. Needed when there are no commits yet; otherwise
+    /// None leaves pending changes uncommitted.
+    pub commit_message: Option<String>,
+    /// The web address of an existing GitHub repository to link as origin,
+    /// instead of creating one.
+    pub link: Option<String>,
+    /// Whether to push the current branch to an origin that is already set or
+    /// linked. (A created GitHub repository is always pushed to.)
+    pub push: bool,
+}
+
+/// One step of a Setup plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupStep {
+    Init,
+    /// Writes a new `.gitignore` for these project types; never overwrites one.
+    CreateGitignore(Vec<ProjectType>),
+    AppendEnv,
+    /// Re-checks for files over 100 MB, then stages everything and commits.
+    Commit(String),
+    /// Creates the GitHub repository, sets it as origin and pushes.
+    CreateGithub { name: String, private: bool },
+    /// Adds this remote address as origin.
+    Link(String),
+    /// Pushes this branch to origin, setting its upstream.
+    Push(String),
+}
+
+/// One step of a Setup plan as the user confirms it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedStep {
+    pub description: String,
+    /// Its Command Preview: one line per command. A step that writes a file
+    /// itself shows a PowerShell comment saying so, harmless if copied.
+    pub commands: Vec<String>,
+}
+
+/// The `git ls-files` that lists what a commit of everything would include.
+const LIST_FILES: [&str; 4] = ["ls-files", "-z", "-co", "--exclude-standard"];
+
+impl SetupStep {
+    fn describe(&self) -> PlannedStep {
+        let git = |args: &[&str]| program_line("git", args);
+        let (description, commands) = match self {
+            SetupStep::Init => ("Initialise git on branch main".to_owned(), vec![git(&["init", "-b", "main"])]),
+            SetupStep::CreateGitignore(types) => {
+                let kinds: Vec<String> = types.iter().map(|t| format!("{t:?}")).collect();
+                let kinds = if kinds.is_empty() { "generic".to_owned() } else { kinds.join(", ") };
+                let what = format!("{kinds} entries, .env and OS/editor files");
+                (format!("Create .gitignore ({what})"), vec![format!("# write a new .gitignore: {what}")])
+            }
+            SetupStep::AppendEnv => ("Add .env to .gitignore".to_owned(), vec!["# append .env to .gitignore".to_owned()]),
+            SetupStep::Commit(message) => (
+                "Check again for files over 100 MB, then stage everything and commit".to_owned(),
+                vec![git(&LIST_FILES), git(&["add", "-A"]), git(&["commit", "-m", message])],
+            ),
+            SetupStep::CreateGithub { name, private } => (
+                format!("Create the {} GitHub repository {name}, set it as origin and push", visibility(*private)),
+                vec![program_line("gh", &create_args(name, *private))],
+            ),
+            SetupStep::Link(url) => {
+                (format!("Link {url} as origin"), vec![git(&["remote", "add", "origin", url])])
+            }
+            SetupStep::Push(branch) => {
+                (format!("Push {branch} to origin"), vec![git(&["push", "-u", "origin", branch])])
+            }
+        };
+        PlannedStep { description, commands }
+    }
+}
+
+fn visibility(private: bool) -> &'static str {
+    if private { "private" } else { "public" }
+}
+
+/// The gh arguments that create the GitHub repository, set it as origin and
+/// push. The name comes after `--`, so one starting with `-` is never an option.
+fn create_args(name: &str, private: bool) -> [&str; 8] {
+    let vis = if private { "--private" } else { "--public" };
+    ["repo", "create", vis, "--source=.", "--remote=origin", "--push", "--", name]
+}
+
+/// Whether committing everything would record something beyond the folder's
+/// last commit: changes already pending, or a `.gitignore` this plan writes.
+fn leaves_changes(facts: &FolderFacts, answers: &SetupAnswers) -> bool {
+    facts.dirty || !facts.has_gitignore || (answers.append_env && !facts.env_ignored)
+}
+
+/// Whether Setup asks for a Commit Message: always before the first commit,
+/// and otherwise when something would be left uncommitted.
+pub fn asks_commit(facts: &FolderFacts, answers: &SetupAnswers) -> bool {
+    !facts.has_commits || leaves_changes(facts, answers)
+}
+
+/// The Setup plan for a folder, from what its checks found and the user's
+/// answers, or why the answers can't be planned.
+pub fn plan(facts: &FolderFacts, answers: &SetupAnswers) -> Result<Vec<SetupStep>, String> {
+    let mut steps = Vec::new();
+    if !facts.is_repo {
+        steps.push(SetupStep::Init);
+    }
+    if !facts.has_gitignore {
+        steps.push(SetupStep::CreateGitignore(facts.project_types.clone()));
+    } else if answers.append_env && !facts.env_ignored {
+        steps.push(SetupStep::AppendEnv);
+    }
+    let message = answers.commit_message.as_deref().map(str::trim).filter(|m| !m.is_empty());
+    if answers.commit_message.is_some() && message.is_none() {
+        return Err("The Commit Message is empty.".into());
+    }
+    match message {
+        None if !facts.has_commits => return Err("The first commit needs a Commit Message.".into()),
+        Some(m) if asks_commit(facts, answers) => steps.push(SetupStep::Commit(m.to_owned())),
+        _ => {}
+    }
+    let branch = || match (&facts.branch, facts.is_repo) {
+        (Some(b), _) => Ok(b.clone()),
+        (None, false) => Ok("main".to_owned()),
+        (None, true) => Err("HEAD is detached, so there is no branch to push. Switch to a branch first.".to_owned()),
+    };
+    if facts.origin.is_some() {
+        if answers.push {
+            steps.push(SetupStep::Push(branch()?));
+        }
+    } else if let Some(url) = &answers.link {
+        if !url.starts_with("https://") {
+            return Err(format!("{url} is not a GitHub web address."));
+        }
+        steps.push(SetupStep::Link(format!("{}.git", url.trim_end_matches('/'))));
+        if answers.push {
+            steps.push(SetupStep::Push(branch()?));
+        }
+    } else {
+        if !valid_repo_name(&answers.name) || sanitize_repo_name(&answers.name) != answers.name {
+            return Err("The repository name is empty, too long or not allowed.".into());
+        }
+        // gh pushes the current branch, so there must be one.
+        branch()?;
+        steps.push(SetupStep::CreateGithub { name: answers.name.clone(), private: answers.private });
+    }
+    Ok(steps)
+}
+
+/// The plan as the user confirms it.
+pub fn describe(steps: &[SetupStep]) -> Vec<PlannedStep> {
+    steps.iter().map(SetupStep::describe).collect()
+}
+
+/// What running a Setup plan did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupRun {
+    /// A run per command, in the plan's order, up to and including the first
+    /// that failed.
+    pub runs: Vec<ActionRun>,
+    pub ok: bool,
+    /// The GitHub repository's web address, read from origin, after success.
+    pub url: Option<String>,
+}
+
+/// Why the plan, made from `facts`, no longer fits `folder`: it became or
+/// stopped being a repository (or, still plain, is now inside one), gained its first commit, or its branch or
+/// origin changed since the checks ran. Only reads.
+pub fn recheck(folder: &Path, facts: &FolderFacts) -> Result<(), String> {
+    let changed = |what: &str| Err(format!("The folder's {what} changed since its checks ran. Check again, then review the plan."));
+    if crate::scan::is_repo_root(folder) != facts.is_repo {
+        return changed("repository");
+    }
+    if !facts.is_repo {
+        // A plain folder must still be outside every repository, as the checks required.
+        let inside = git::run(folder, &["rev-parse", "--show-toplevel"]).is_ok()
+            || git::run(folder, &["rev-parse", "--is-inside-git-dir"]).is_ok_and(|o| o.trim() == "true");
+        return if inside { changed("repository") } else { Ok(()) };
+    }
+    let has_commits = git::run(folder, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok();
+    let branch = git::run(folder, &["branch", "--show-current"]).ok().map(|b| b.trim().to_owned()).filter(|b| !b.is_empty());
+    let origin = git::run(folder, &["remote", "get-url", "origin"]).ok().map(|o| o.trim().to_owned());
+    if has_commits != facts.has_commits {
+        return changed("commits");
+    }
+    if branch != facts.branch {
+        return changed("current branch");
+    }
+    if origin != facts.origin {
+        return changed("origin");
+    }
+    Ok(())
+}
+
+/// Runs a Setup plan in `folder`, stopping at the first failure and undoing nothing.
+pub fn run_plan(folder: &Path, steps: &[SetupStep]) -> SetupRun {
+    let mut r = Runner::new(folder);
+    for step in steps {
+        if !run_step(&mut r, folder, step) {
+            return SetupRun { runs: r.runs, ok: false, url: None };
+        }
+    }
+    let origin = git::run(folder, &["remote", "get-url", "origin"]).ok();
+    let url = origin.as_deref().and_then(|o| web_url_from_remote(o.trim()));
+    SetupRun { runs: r.runs, ok: true, url }
+}
+
+impl Runner<'_> {
+    /// Logs a step Setup does itself, such as writing a file, as its comment line.
+    fn note(&mut self, command: String, result: Result<String, String>) -> bool {
+        let ok = result.is_ok();
+        let output = result.unwrap_or_else(|e| e);
+        self.runs.push(ActionRun { command, ok, output, explanation: None });
+        ok
+    }
+
+    /// Runs a command that must succeed.
+    fn must(&mut self, program: &str, args: &[&str]) -> bool {
+        self.run(program, args, false, false).ok()
+    }
+}
+
+/// Runs one step; false if it failed.
+fn run_step(r: &mut Runner, folder: &Path, step: &SetupStep) -> bool {
+    let line = || step.describe().commands.remove(0);
+    match step {
+        SetupStep::Init => r.must("git", &["init", "-b", "main"]),
+        SetupStep::CreateGitignore(types) => {
+            let text = build_gitignore(types);
+            let written = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(folder.join(".gitignore"))
+                .and_then(|mut f| f.write_all(text.as_bytes()));
+            let result = match written {
+                Ok(()) => Ok(format!("Created .gitignore:\n{}", text.trim_end())),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    Err("A .gitignore appeared since the checks ran; it was left as it is.".to_owned())
+                }
+                Err(e) => Err(format!("Couldn't create .gitignore: {e}")),
+            };
+            r.note(line(), result)
+        }
+        SetupStep::AppendEnv => {
+            let path = folder.join(".gitignore");
+            let result = std::fs::read(&path)
+                .and_then(|old| {
+                    let newline = if old.is_empty() || old.ends_with(b"\n") { "" } else { "\n" };
+                    std::fs::OpenOptions::new().append(true).open(&path)?.write_all(format!("{newline}.env\n").as_bytes())
+                })
+                .map(|()| "Added .env to .gitignore".to_owned())
+                .map_err(|e| format!("Couldn't add .env to .gitignore: {e}"));
+            r.note(line(), result)
+        }
+        SetupStep::Commit(message) => {
+            let (large, unverified) = large_files(r, folder, true, MAX_FILE_BYTES);
+            if unverified {
+                return false;
+            }
+            if !large.is_empty() {
+                let list: Vec<String> = large.iter().map(|f| format!("  {} ({} MB)", f.path, f.bytes / 1024 / 1024)).collect();
+                let last = r.runs.last_mut().expect("ls-files was run");
+                last.ok = false;
+                last.explanation = Some(format!(
+                    "Not committed: these files are over 100 MB, and GitHub would reject them. Ignore or remove them first.\n{}",
+                    list.join("\n")
+                ));
+                return false;
+            }
+            r.must("git", &["add", "-A"]) && r.must("git", &["commit", "-m", message])
+        }
+        SetupStep::CreateGithub { name, private } => {
+            r.must("gh", &create_args(name, *private))
+        }
+        SetupStep::Link(url) => {
+            if git::run(folder, &["remote", "get-url", "origin"]).is_ok() {
+                return r.note(line(), Err("A remote named origin appeared since the checks ran; it was left as it is.".into()));
+            }
+            r.must("git", &["remote", "add", "origin", url])
+        }
+        SetupStep::Push(branch) => r.must("git", &["push", "-u", "origin", branch]),
+    }
+}
+
+/// The web address of the repository a remote address points at, for
+/// `https://[user@]host/path`, `ssh://git@host/path` and `git@host:path`,
+/// with any `.git` or trailing `/` dropped.
+pub fn web_url_from_remote(remote: &str) -> Option<String> {
+    let rest = if let Some(rest) = remote.strip_prefix("https://").or_else(|| remote.strip_prefix("http://")) {
+        let (host_part, path) = rest.split_once('/')?;
+        let host = host_part.rsplit_once('@').map_or(host_part, |(_, h)| h);
+        format!("{host}/{path}")
+    } else if let Some(rest) = remote.strip_prefix("ssh://") {
+        let rest = rest.split_once('@').map_or(rest, |(_, r)| r);
+        rest.to_owned()
+    } else {
+        let (user_host, path) = remote.split_once(':')?;
+        let (_, host) = user_host.split_once('@')?;
+        format!("{host}/{path}")
+    };
+    let rest = rest.trim_end_matches('/');
+    let rest = rest.strip_suffix(".git").unwrap_or(rest);
+    let (host, path) = rest.split_once('/')?;
+    (!host.is_empty() && !path.is_empty()).then(|| format!("https://{host}/{path}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -714,5 +1088,186 @@ mod tests {
         assert!(!answer.ok());
         assert!(r.runs[0].ok);
         assert!(r.runs[0].output.contains("(exit code"), "{}", r.runs[0].output);
+    }
+    #[test]
+    fn builds_a_gitignore_per_project_type_without_repeating_lines() {
+        let text = build_gitignore(&[ProjectType::Node, ProjectType::Python]);
+        assert_eq!(
+            text,
+            "# Node\nnode_modules\ndist\nbuild\n.env\n\n\
+             # Python\n__pycache__\n.venv\nvenv\n*.pyc\n\n\
+             # OS / editor\nThumbs.db\n.DS_Store\n.vscode/\n.idea/\n\n"
+        );
+        assert!(!text.contains("# Environment"), "a section left empty is dropped");
+    }
+
+    #[test]
+    fn a_generic_gitignore_still_ignores_env_and_editor_files() {
+        assert_eq!(
+            build_gitignore(&[]),
+            "# Environment\n.env\n\n# OS / editor\nThumbs.db\n.DS_Store\n.vscode/\n.idea/\n\n"
+        );
+        let rust = build_gitignore(&[ProjectType::Rust]);
+        assert!(rust.starts_with("# Rust\n/target\n\n# Environment\n.env\n"), "{rust}");
+    }
+
+    #[test]
+    fn every_built_gitignore_ignores_env() {
+        for types in [vec![], vec![ProjectType::Laravel], vec![ProjectType::Rust, ProjectType::Node]] {
+            assert!(gitignore_ignores_env(&build_gitignore(&types)), "{types:?}");
+        }
+    }
+
+    fn answers() -> SetupAnswers {
+        SetupAnswers {
+            name: "my-app".into(),
+            private: true,
+            append_env: false,
+            commit_message: Some("Initial commit".into()),
+            link: None,
+            push: false,
+        }
+    }
+
+    #[test]
+    fn plans_a_plain_folder_from_init_to_github() {
+        let facts = FolderFacts { project_types: vec![ProjectType::Node], ..Default::default() };
+        assert_eq!(
+            plan(&facts, &answers()).unwrap(),
+            [
+                SetupStep::Init,
+                SetupStep::CreateGitignore(vec![ProjectType::Node]),
+                SetupStep::Commit("Initial commit".into()),
+                SetupStep::CreateGithub { name: "my-app".into(), private: true },
+            ]
+        );
+    }
+
+    #[test]
+    fn describes_each_step_with_its_exact_commands() {
+        let steps = [
+            SetupStep::Init,
+            SetupStep::CreateGitignore(vec![]),
+            SetupStep::AppendEnv,
+            SetupStep::Commit("It's done".into()),
+            SetupStep::CreateGithub { name: "x".into(), private: false },
+            SetupStep::Link("https://github.com/me/x.git".into()),
+            SetupStep::Push("main".into()),
+        ];
+        let lines: Vec<Vec<String>> = describe(&steps).into_iter().map(|s| s.commands).collect();
+        assert_eq!(
+            lines,
+            [
+                vec!["git init -b main".to_owned()],
+                vec!["# write a new .gitignore: generic entries, .env and OS/editor files".into()],
+                vec!["# append .env to .gitignore".into()],
+                vec![
+                    "git ls-files -z -co --exclude-standard".into(),
+                    "git add -A".into(),
+                    "git commit -m 'It''s done'".into()
+                ],
+                vec!["gh repo create --public --source=. --remote=origin --push -- x".into()],
+                vec!["git remote add origin https://github.com/me/x.git".into()],
+                vec!["git push -u origin main".into()],
+            ]
+        );
+    }
+
+    #[test]
+    fn the_first_commit_needs_a_message() {
+        let facts = FolderFacts::default();
+        let none = SetupAnswers { commit_message: None, ..answers() };
+        assert!(plan(&facts, &none).is_err());
+        let blank = SetupAnswers { commit_message: Some("  ".into()), ..answers() };
+        assert!(plan(&facts, &blank).is_err());
+    }
+
+    fn repo_facts() -> FolderFacts {
+        FolderFacts {
+            is_repo: true,
+            has_commits: true,
+            branch: Some("work".into()),
+            has_gitignore: true,
+            env_ignored: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pending_changes_are_committed_only_when_asked() {
+        let facts = FolderFacts { dirty: true, ..repo_facts() };
+        let skip = SetupAnswers { commit_message: None, ..answers() };
+        assert_eq!(plan(&facts, &skip).unwrap(), [SetupStep::CreateGithub { name: "my-app".into(), private: true }]);
+        let commit = SetupAnswers { commit_message: Some("Pending".into()), ..answers() };
+        assert_eq!(plan(&facts, &commit).unwrap()[0], SetupStep::Commit("Pending".into()));
+    }
+
+    #[test]
+    fn a_clean_repo_has_nothing_to_commit() {
+        assert!(!asks_commit(&repo_facts(), &answers()));
+        assert_eq!(plan(&repo_facts(), &answers()).unwrap().len(), 1, "only the GitHub repository");
+    }
+
+    #[test]
+    fn adding_env_to_the_gitignore_leaves_something_to_commit() {
+        let facts = FolderFacts { env_ignored: false, ..repo_facts() };
+        let add = SetupAnswers { append_env: true, ..answers() };
+        assert!(asks_commit(&facts, &add));
+        assert_eq!(plan(&facts, &add).unwrap()[..2], [SetupStep::AppendEnv, SetupStep::Commit("Initial commit".into())]);
+        let keep = SetupAnswers { append_env: false, commit_message: None, ..answers() };
+        assert!(!asks_commit(&facts, &keep));
+    }
+
+    #[test]
+    fn an_existing_gitignore_is_never_planned_over() {
+        let facts = FolderFacts { has_gitignore: true, ..Default::default() };
+        let steps = plan(&facts, &answers()).unwrap();
+        assert!(!steps.iter().any(|s| matches!(s, SetupStep::CreateGitignore(_))), "{steps:?}");
+    }
+
+    #[test]
+    fn links_an_existing_repository_and_pushes_if_asked() {
+        let link = SetupAnswers { link: Some("https://github.com/me/my-app".into()), push: true, ..answers() };
+        assert_eq!(
+            plan(&repo_facts(), &link).unwrap(),
+            [SetupStep::Link("https://github.com/me/my-app.git".into()), SetupStep::Push("work".into())]
+        );
+        let bad = SetupAnswers { link: Some("file:///c/x".into()), ..answers() };
+        assert!(plan(&repo_facts(), &bad).is_err());
+    }
+
+    #[test]
+    fn an_origin_already_set_is_only_pushed_to() {
+        let facts = FolderFacts { origin: Some("git@github.com:me/x.git".into()), ..repo_facts() };
+        assert_eq!(plan(&facts, &answers()).unwrap(), []);
+        let push = SetupAnswers { push: true, name: String::new(), ..answers() };
+        assert_eq!(plan(&facts, &push).unwrap(), [SetupStep::Push("work".into())]);
+    }
+
+    #[test]
+    fn a_detached_head_cannot_be_pushed() {
+        let facts = FolderFacts { origin: Some("x".into()), branch: None, ..repo_facts() };
+        assert!(plan(&facts, &SetupAnswers { push: true, ..answers() }).is_err());
+        let no_origin = FolderFacts { branch: None, ..repo_facts() };
+        assert!(plan(&no_origin, &answers()).is_err(), "gh would push the detached HEAD");
+    }
+
+    #[test]
+    fn refuses_a_repository_name_github_would_not_take() {
+        for name in ["", "..", "has space", &"a".repeat(101)] {
+            let named = SetupAnswers { name: name.to_owned(), ..answers() };
+            assert!(plan(&FolderFacts::default(), &named).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn reads_the_web_address_of_a_remote() {
+        let web = |r: &str| web_url_from_remote(r);
+        assert_eq!(web("https://github.com/me/x.git").as_deref(), Some("https://github.com/me/x"));
+        assert_eq!(web("https://token@github.com/me/x/").as_deref(), Some("https://github.com/me/x"));
+        assert_eq!(web("git@github.com:me/x.git").as_deref(), Some("https://github.com/me/x"));
+        assert_eq!(web("ssh://git@github.com/me/x").as_deref(), Some("https://github.com/me/x"));
+        assert_eq!(web("C:/repos/x.git"), None);
+        assert_eq!(web("../x"), None);
     }
 }

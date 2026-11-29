@@ -1,11 +1,14 @@
-//! The Setup checks of a folder through the real git CLI. (The gh checks
-//! need a signed-in GitHub account, so they aren't run here.)
+//! The Setup checks of a folder, and Setup plans run, through the real git
+//! CLI. (gh needs a signed-in GitHub account, so its checks and the GitHub
+//! repository creation aren't run here.)
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-use git_r_done_lib::setup::{Check, FolderChecks, Level, ProjectType, check_folder};
+use git_r_done_lib::setup::{
+    Check, FolderChecks, Level, MAX_FILE_BYTES, ProjectType, SetupRun, SetupStep, build_gitignore, check_folder, recheck, run_plan,
+};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -252,4 +255,170 @@ fn a_bare_repo_or_a_git_folder_is_blocking() {
         assert!(found.facts.is_none(), "{dir:?}");
         assert_eq!(find(&found, "git's own data").level, Level::Error, "{dir:?}");
     }
+}
+
+// ---------------------------------------------------------------- Setup plan and run
+
+fn commands(run: &SetupRun) -> Vec<&str> {
+    run.runs.iter().map(|r| r.command.as_str()).collect()
+}
+
+#[test]
+fn initialises_a_plain_folder_and_writes_its_gitignore() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plain");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+
+    let run = run_plan(&dir, &[SetupStep::Init, SetupStep::CreateGitignore(vec![ProjectType::Rust])]);
+
+    assert!(run.ok, "{:#?}", run.runs);
+    assert_eq!(git(&dir, &["branch", "--show-current"]).trim(), "main");
+    assert_eq!(std::fs::read_to_string(dir.join(".gitignore")).unwrap(), build_gitignore(&[ProjectType::Rust]));
+    assert_eq!(
+        commands(&run),
+        ["git init -b main", "# write a new .gitignore: Rust entries, .env and OS/editor files"]
+    );
+    assert_eq!(run.url, None, "no origin yet");
+}
+
+#[test]
+fn never_overwrites_a_gitignore_and_stops_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp, "work");
+    std::fs::write(dir.join(".gitignore"), "mine\n").unwrap();
+
+    let run = run_plan(&dir, &[SetupStep::CreateGitignore(vec![]), SetupStep::Commit("x".into())]);
+
+    assert!(!run.ok);
+    assert_eq!(std::fs::read_to_string(dir.join(".gitignore")).unwrap(), "mine\n");
+    assert_eq!(run.runs.len(), 1, "the commit never ran: {:#?}", run.runs);
+    assert!(run.runs[0].output.contains("left as it is"), "{}", run.runs[0].output);
+    assert_eq!(git(&dir, &["rev-list", "--count", "HEAD"]).trim(), "1");
+}
+
+#[test]
+fn adds_env_to_the_gitignore_and_commits_the_pending_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp, "work");
+    std::fs::write(dir.join(".gitignore"), "/target").unwrap();
+    std::fs::write(dir.join(".env"), "SECRET=1").unwrap();
+    std::fs::write(dir.join("first"), "changed").unwrap();
+
+    let run = run_plan(&dir, &[SetupStep::AppendEnv, SetupStep::Commit("Pending changes".into())]);
+
+    assert!(run.ok, "{:#?}", run.runs);
+    assert_eq!(std::fs::read_to_string(dir.join(".gitignore")).unwrap(), "/target\n.env\n");
+    assert_eq!(git(&dir, &["log", "-1", "--format=%s"]).trim(), "Pending changes");
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "", "everything but .env committed");
+    assert_eq!(git(&dir, &["ls-files", ".env"]), "", ".env stayed out");
+    assert_eq!(
+        commands(&run),
+        [
+            "# append .env to .gitignore",
+            "git ls-files -z -co --exclude-standard",
+            "git add -A",
+            "git commit -m 'Pending changes'"
+        ]
+    );
+}
+
+#[test]
+fn refuses_to_commit_a_file_over_100_mb() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp, "work");
+    let big = std::fs::File::create(dir.join("video.mp4")).unwrap();
+    big.set_len(MAX_FILE_BYTES + 1).unwrap();
+    drop(big);
+
+    let run = run_plan(&dir, &[SetupStep::Commit("x".into())]);
+
+    assert!(!run.ok);
+    assert_eq!(commands(&run), ["git ls-files -z -co --exclude-standard"], "nothing staged");
+    let why = run.runs[0].explanation.as_deref().unwrap();
+    assert!(why.contains("video.mp4 (100 MB)"), "{why}");
+    assert_eq!(git(&dir, &["status", "--porcelain"]), "?? video.mp4\n", "left as it was");
+}
+
+#[test]
+fn pushes_to_an_origin_already_set_and_reads_its_web_address() {
+    let tmp = tempfile::tempdir().unwrap();
+    let remote = tmp.path().join("remote.git");
+    git(tmp.path(), &["init", "-q", "--bare", remote.to_str().unwrap()]);
+    let dir = repo(&tmp, "work");
+    git(&dir, &["remote", "add", "origin", remote.to_str().unwrap()]);
+
+    let run = run_plan(&dir, &[SetupStep::Push("main".into())]);
+
+    assert!(run.ok, "{:#?}", run.runs);
+    assert_eq!(git(&dir, &["rev-parse", "--abbrev-ref", "main@{upstream}"]).trim(), "origin/main");
+    assert_eq!(run.url, None, "a folder path has no web address");
+
+    git(&dir, &["remote", "set-url", "origin", "git@github.com:someone/work.git"]);
+    assert_eq!(run_plan(&dir, &[]).url.as_deref(), Some("https://github.com/someone/work"));
+}
+
+#[test]
+fn links_origin_unless_one_appeared_meanwhile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp, "work");
+    let link = SetupStep::Link("https://github.com/someone/work.git".into());
+
+    let run = run_plan(&dir, std::slice::from_ref(&link));
+    assert!(run.ok, "{:#?}", run.runs);
+    assert_eq!(run.url.as_deref(), Some("https://github.com/someone/work"));
+
+    git(&dir, &["remote", "set-url", "origin", "https://example.com/other.git"]);
+    let again = run_plan(&dir, &[link]);
+    assert!(!again.ok);
+    assert!(again.runs[0].output.contains("origin appeared"), "{}", again.runs[0].output);
+    assert_eq!(git(&dir, &["remote", "get-url", "origin"]).trim(), "https://example.com/other.git");
+}
+
+#[test]
+fn a_failed_command_stops_the_plan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp, "work");
+
+    // Nothing to commit, so the commit fails and the push never runs.
+    let run = run_plan(&dir, &[SetupStep::Commit("x".into()), SetupStep::Push("main".into())]);
+
+    assert!(!run.ok);
+    assert_eq!(commands(&run).last(), Some(&"git commit -m x"));
+    assert!(!run.runs.last().unwrap().ok);
+}
+
+#[test]
+fn a_plan_no_longer_fits_once_the_branch_or_origin_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp, "work");
+    let facts = check_folder(&dir).facts.unwrap();
+    assert_eq!(recheck(&dir, &facts), Ok(()));
+
+    git(&dir, &["switch", "-q", "-c", "other"]);
+    assert!(recheck(&dir, &facts).unwrap_err().contains("current branch"));
+
+    git(&dir, &["switch", "-q", "main"]);
+    git(&dir, &["remote", "add", "origin", "https://example.com/x.git"]);
+    assert!(recheck(&dir, &facts).unwrap_err().contains("origin"));
+
+    let plain = tmp.path().join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    let plain_facts = check_folder(&plain).facts.unwrap();
+    git(&plain, &["init", "-q"]);
+    assert!(recheck(&plain, &plain_facts).unwrap_err().contains("repository"));
+}
+
+#[test]
+fn a_plain_folder_now_inside_a_repository_no_longer_fits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let outer = tmp.path().join("outer");
+    let plain = outer.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let facts = check_folder(&plain).facts.unwrap();
+    assert_eq!(recheck(&plain, &facts), Ok(()));
+
+    git(&outer, &["init", "-q"]);
+
+    assert!(recheck(&plain, &facts).unwrap_err().contains("repository"));
 }

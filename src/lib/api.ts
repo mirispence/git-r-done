@@ -362,3 +362,54 @@ export function setupGithubCheck(path: string, owner: string | null, name: strin
 export function sanitizeRepoName(name: string): string {
   return name.replace(/\s/g, "-").replace(/[^A-Za-z0-9._-]/g, "");
 }
+
+/** The user's answers to Setup's questions, all given before anything runs. */
+export type SetupAnswers = {
+  /** The GitHub repository to create; unused when origin is set or a repository is linked. */
+  name: string;
+  /** Whether a created GitHub repository is private. */
+  private: boolean;
+  /** Whether to add .env to an existing .gitignore that doesn't ignore it. */
+  appendEnv: boolean;
+  /** The Commit Message; needed when there are no commits yet, otherwise null leaves pending changes uncommitted. */
+  commitMessage: string | null;
+  /** The web address of an existing GitHub repository to link as origin, instead of creating one. */
+  link: string | null;
+  /** Whether to push the current branch to an origin already set or linked. A created repository is always pushed to. */
+  push: boolean;
+};
+
+/** Whether Setup asks for a Commit Message, as the back end decides: always before the first commit, else when something would be left uncommitted. */
+export function asksCommit(facts: FolderFacts, appendEnv: boolean): boolean {
+  return !facts.hasCommits || facts.dirty || !facts.hasGitignore || (appendEnv && !facts.envIgnored);
+}
+
+/** One step of a Setup plan as the user confirms it. */
+export type PlannedStep = {
+  description: string;
+  /** Its Command Preview, one line per command; a step that writes a file itself shows a `#` comment. */
+  commands: string[];
+};
+
+/** The Setup plan for what the checks found and the user's answers. Rejects with kind "invalid" for answers that can't be planned. */
+export function setupPlan(facts: FolderFacts, answers: SetupAnswers): Promise<PlannedStep[]> {
+  return invoke<PlannedStep[]>("setup_plan", { facts, answers });
+}
+
+/** What running Setup did. */
+export type SetupDone = {
+  /** A run per command, up to and including the first that failed. */
+  runs: ActionRun[];
+  ok: boolean;
+  /** The GitHub repository's web address, after success. */
+  url: string | null;
+  /** The new Repo, once it is on the Repo List. */
+  repo: Repo | null;
+  /** Why the Repo couldn't join the Repo List, though Setup succeeded. */
+  listError: string | null;
+};
+
+/** Runs the Setup plan in a folder, stopping at the first failure with nothing undone; on success the folder joins the Repo List. */
+export function runSetup(path: string, facts: FolderFacts, answers: SetupAnswers): Promise<SetupDone> {
+  return invoke<SetupDone>("run_setup", { path, facts, answers });
+}

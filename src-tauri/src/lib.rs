@@ -80,6 +80,8 @@ pub fn run() {
             commands::take_launch_path,
             commands::setup_checks,
             commands::setup_github_check,
+            commands::setup_plan,
+            commands::run_setup,
         ])
         .run(tauri::generate_context!())
         .expect("error while running git-r-done");

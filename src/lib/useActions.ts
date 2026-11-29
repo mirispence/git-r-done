@@ -12,13 +12,18 @@ import {
   runFileAction,
   runHistoryAction,
   runPrAction,
+  runSetup as runSetupPlan,
+  setupPlan,
   type Action,
   type ActionRun,
   type BranchAction,
   type FileAction,
   type HistoryAction,
   type PrAction,
+  type FolderFacts,
   type Repo,
+  type SetupAnswers,
+  type SetupDone,
 } from "@/lib/api";
 
 /** One git command in the session log. The log lives in memory only. */
@@ -34,7 +39,7 @@ export type LogEntry = {
 
 /** What a Repo is running: which Action, and its commands once known. */
 export type Running = {
-  kind: Action | FileAction["kind"] | BranchAction["kind"] | HistoryAction["kind"] | PrAction["kind"];
+  kind: Action | FileAction["kind"] | BranchAction["kind"] | HistoryAction["kind"] | PrAction["kind"] | "setup";
   commands: string[];
 };
 
@@ -206,6 +211,27 @@ export function useActions(onDone: (path: string) => void) {
     [execute],
   );
 
+  /**
+   * Runs the Setup plan in `folder`, logged under `label`. Resolves with what
+   * it did; null if nothing ran (the folder was busy, or the plan was refused).
+   */
+  const runSetup = useCallback(
+    async (folder: string, label: string, facts: FolderFacts, answers: SetupAnswers) => {
+      let done: SetupDone | null = null;
+      await execute(
+        { path: folder, name: label },
+        "setup",
+        async () => (await setupPlan(facts, answers)).flatMap((step) => step.commands),
+        async () => {
+          done = await runSetupPlan(folder, facts, answers);
+          return done.runs;
+        },
+      );
+      return done as SetupDone | null;
+    },
+    [execute],
+  );
+
   /** Adds commands that already ran outside any Action (the Setup checks) to the log, under `label`. */
   const record = useCallback((label: string, runs: ActionRun[]) => {
     const added = runs.map((run) => ({
@@ -253,6 +279,7 @@ export function useActions(onDone: (path: string) => void) {
     runBranch,
     runHistory,
     runPr,
+    runSetup,
     record,
     fetchAll,
     fetchingAll,
