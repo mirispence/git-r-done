@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import type { Settings } from "@/lib/api";
+import { SHORTCUTS } from "@/lib/shortcuts";
 
 type Props = {
   settings: Settings | null;
@@ -36,6 +37,25 @@ export function SettingsView({ settings, onRemoveScanRoot, onUnexclude }: Props)
           </Button>
         )}
       />
+      <div className="flex flex-col gap-1.5">
+        <h2 className="font-medium text-foreground">Keyboard shortcuts</h2>
+        <p className="text-xs text-muted-foreground">
+          Each does what its button does, confirmations included. They wait while you type in a text field.
+        </p>
+        <dl
+          aria-label="Keyboard shortcuts"
+          className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-md border border-border px-3 py-2"
+        >
+          {SHORTCUTS.map((s) => (
+            <div key={s.id} className="contents">
+              <dt>
+                <kbd className="font-mono text-xs text-foreground">{s.keys}</kbd>
+              </dt>
+              <dd className="text-foreground">{s.label}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
     </section>
   );
 }

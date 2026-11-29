@@ -73,6 +73,8 @@ type Backend = {
   unfinished?: Record<string, UnfinishedMerge>;
   /** The saved sort; Last Used when unset. */
   sort?: RepoSort;
+  /** Whether the window was left pinned on top; unpinned when unset. */
+  pinned?: boolean;
   /** Local branches per path; unlisted paths have just main. Creating and deleting change them. */
   branches?: Record<string, string[]>;
   /** How each History Action ends per path; unlisted ones succeed with no output. `changes` replaces the Repo's changed files. */
@@ -227,6 +229,7 @@ export function backend({
   changes = {},
   unfinished = {},
   sort = "lastUsed",
+  pinned = false,
   branches = {},
   history = {},
   pr = {},
@@ -236,7 +239,7 @@ export function backend({
   setupRun = {},
 }: Backend = {}) {
   launchPath = launch ?? null;
-  const state = { repos, scanRoots, excluded, found, changes, unfinished, sort, branches };
+  const state = { repos, scanRoots, excluded, found, changes, unfinished, sort, pinned, branches };
   const branchesOf = (path: string) => state.branches[path] ?? ["main"];
   const branchAction = (path: string, action: BranchAction) => {
     if (action.kind === "create") state.branches[path] = [...branchesOf(path), action.name].sort();
@@ -322,6 +325,11 @@ export function backend({
         return state.sort;
       case "set_repo_sort":
         state.sort = (args as unknown as { sort: RepoSort }).sort;
+        return;
+      case "pinned":
+        return state.pinned;
+      case "set_pinned":
+        state.pinned = (args as unknown as { pinned: boolean }).pinned;
         return;
       case "repo_status": {
         if (state.repos.find((r) => r.path === path)?.missing) {

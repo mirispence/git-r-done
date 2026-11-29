@@ -58,6 +58,9 @@ struct State {
     excluded: Vec<String>,
     #[serde(default)]
     sort: RepoSort,
+    /// Whether the window stays above other windows.
+    #[serde(default)]
+    pinned: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -228,6 +231,16 @@ impl RepoList {
     /// Saves how the Repo List is ordered.
     pub fn set_sort(&mut self, sort: RepoSort) -> Result<(), StateError> {
         self.change(|state| state.sort = sort)
+    }
+
+    /// Whether the window is pinned above other windows; off until the user pins it.
+    pub fn pinned(&self) -> bool {
+        self.state.pinned
+    }
+
+    /// Saves whether the window is pinned above other windows.
+    pub fn set_pinned(&mut self, pinned: bool) -> Result<(), StateError> {
+        self.change(|state| state.pinned = pinned)
     }
 
     /// Lets rescans find an Excluded Repo again.
@@ -570,5 +583,18 @@ mod tests {
 
         std::fs::write(&state, r#"{ "repos": [], "sort": "byStars" }"#).unwrap();
         assert_eq!(RepoList::load(&state).unwrap().sort(), RepoSort::LastUsed);
+    }
+
+    #[test]
+    fn the_window_is_unpinned_until_pinned_and_the_pin_survives_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        std::fs::write(&state, r#"{ "repos": [] }"#).unwrap();
+        let mut list = RepoList::load(&state).unwrap();
+        assert!(!list.pinned());
+
+        list.set_pinned(true).unwrap();
+
+        assert!(RepoList::load(&state).unwrap().pinned());
     }
 }

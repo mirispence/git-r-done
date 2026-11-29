@@ -70,6 +70,16 @@ export function setRepoSort(sort: RepoSort): Promise<void> {
   return invoke<void>("set_repo_sort", { sort });
 }
 
+/** Whether the window is pinned above other windows (off until the user pins it). */
+export function getPinned(): Promise<boolean> {
+  return invoke<boolean>("pinned");
+}
+
+/** Pins the window above other windows, or unpins it, and saves the choice. */
+export function setPinned(pinned: boolean): Promise<void> {
+  return invoke<void>("set_pinned", { pinned });
+}
+
 /** A Repo's current branch, or the commit a detached HEAD points at. */
 export type Head = { kind: "branch"; name: string } | { kind: "detached"; commit: string };
 

@@ -2,6 +2,7 @@ import { GitCommitHorizontal, Minus, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { mergeName, type Change, type ChangedFile, type FileAction, type UnfinishedMerge } from "@/lib/api";
+import { shortcutProps, withShortcut } from "@/lib/shortcuts";
 import { pathsOf } from "@/lib/useChanges";
 import { cn } from "@/lib/utils";
 
@@ -76,7 +77,13 @@ export function ChangesPanel({ files, unfinished, error, disabled, onPreview, on
         <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
           Changes{files.length > 0 && ` (${files.length})`}
         </h2>
-        <Button size="sm" disabled={disabled || (files.length === 0 && !unfinished)} onClick={onCommit}>
+        <Button
+          size="sm"
+          disabled={disabled || (files.length === 0 && !unfinished)}
+          onClick={onCommit}
+          title={withShortcut("Commit", "commit")}
+          {...shortcutProps("commit")}
+        >
           <GitCommitHorizontal />
           Commit…
         </Button>

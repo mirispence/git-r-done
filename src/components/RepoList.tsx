@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import type { Repo, RepoSort } from "@/lib/api";
 import { SORT_LABELS } from "@/lib/repoSort";
+import { shortcutProps, withShortcut } from "@/lib/shortcuts";
 import { isMissing, type StatusEntry } from "@/lib/useRepoStatuses";
 
 type Props = {
@@ -31,6 +32,8 @@ export function RepoListControls({ sort, onSort, filter, onFilter }: ControlsPro
         placeholder="Filter by name…"
         value={filter}
         onChange={(e) => onFilter(e.target.value)}
+        title={withShortcut("Filter Repos", "filter")}
+        {...shortcutProps("filter")}
         className={controlClass}
       />
       <select aria-label="Sort Repos" value={sort} onChange={(e) => onSort(e.target.value as RepoSort)} className={controlClass}>

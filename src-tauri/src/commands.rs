@@ -155,6 +155,27 @@ pub fn set_repo_sort(sort: RepoSort, list: ListState<'_>) -> Result<(), UiError>
     Ok(lock(&list).set_sort(sort)?)
 }
 
+/// Whether the window is pinned above other windows.
+#[tauri::command]
+pub fn pinned(list: ListState<'_>) -> bool {
+    lock(&list).pinned()
+}
+
+/// Pins the window above other windows, or unpins it, and saves the choice.
+/// If it can't be saved the window is put back, so what shows matches what
+/// the next start will do.
+#[tauri::command]
+pub fn set_pinned(pinned: bool, window: tauri::WebviewWindow, list: ListState<'_>) -> Result<(), UiError> {
+    let mut list = lock(&list);
+    window
+        .set_always_on_top(pinned)
+        .map_err(|e| UiError { kind: "window", message: e.to_string() })?;
+    list.set_pinned(pinned).inspect_err(|_| {
+        let _ = window.set_always_on_top(!pinned);
+    })?;
+    Ok(())
+}
+
 /// Reads one Repo's Repo Status, or reports it Missing, on its own worker
 /// thread, so a slow Repo never blocks the window or the other Repos.
 #[tauri::command]
