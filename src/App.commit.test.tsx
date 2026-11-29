@@ -250,6 +250,14 @@ describe("Commit dialog", () => {
     expect(within(dialog).getByRole("button", { name: "Commit" })).toBeEnabled();
   });
 
+  it("takes the Repo view behind it out of reach while open", async () => {
+    await openCommitDialog();
+    expect(screen.getByRole("main")).toHaveAttribute("inert");
+
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Commit" })).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("main")).not.toHaveAttribute("inert");
+  });
+
   it("closes on Cancel without committing", async () => {
     const dialog = await openCommitDialog();
 

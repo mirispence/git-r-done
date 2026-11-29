@@ -251,6 +251,8 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="relative flex min-h-0 flex-1 flex-col">
           <main
+            // Behind the Commit dialog nothing can be focused or clicked, so no hidden Action runs meanwhile.
+            inert={committing}
             className={cn(
               "flex flex-1 flex-col items-center gap-2 overflow-y-auto p-6 text-muted-foreground",
               // Settings and a Repo's changes can outgrow the window; centring would push their top out of scroll reach.
