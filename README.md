@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/img/logo.png" alt="git-r-done" width="480">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.png">
+    <img src="docs/img/logo.png" alt="git-r-done" width="480">
+  </picture>
 </p>
 
 A Windows desktop app (Tauri 2 + React) for running everyday git and GitHub commands across many local repositories.
