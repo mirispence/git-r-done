@@ -25,6 +25,23 @@ export const onFocusChanged = vi.fn(async (handler: (event: { payload: boolean }
   };
 });
 
+let launchHandler: (() => void) | null = null;
+export const listen = vi.fn(async (event: string, handler: () => void) => {
+  if (event === "launch-path") launchHandler = handler;
+  return () => {
+    if (event === "launch-path") launchHandler = null;
+  };
+});
+
+/** The path the fake app was launched with, taken once by `take_launch_path`. */
+let launchPath: string | null = null;
+
+/** Simulates `git-r-done <path>` run again while the app is open. */
+export function launchAgain(path: string) {
+  launchPath = path;
+  launchHandler?.();
+}
+
 /** Simulates the app window gaining focus. */
 export function focusWindow() {
   focusHandler?.({ payload: true });
@@ -57,6 +74,8 @@ type Backend = {
   history?: Record<string, Partial<Record<HistoryAction["kind"], HistoryResult>>>;
   /** The PR flow per path; unlisted paths have Main Branch main, no commits and no PR link. */
   pr?: Record<string, FakePr>;
+  /** The path the app was started with (`git-r-done <path>`). */
+  launch?: string;
 };
 
 /** The fake's PR flow on a Repo: its Main Branch, latest Commit Message, and the link gh prints. */
@@ -151,7 +170,9 @@ export function backend({
   branches = {},
   history = {},
   pr = {},
+  launch,
 }: Backend = {}) {
+  launchPath = launch ?? null;
   const state = { repos, scanRoots, excluded, found, changes, unfinished, sort, branches };
   const branchesOf = (path: string) => state.branches[path] ?? ["main"];
   const branchAction = (path: string, action: BranchAction) => {
@@ -280,6 +301,11 @@ export function backend({
       }
       case "run_pr_action":
         return prAction(path, args!.action as PrAction);
+      case "take_launch_path": {
+        const taken = launchPath;
+        launchPath = null;
+        return taken;
+      }
     }
     throw new Error(`unexpected command ${command}`);
   });
@@ -296,6 +322,9 @@ export function resetTauri() {
   open.mockReset();
   onFocusChanged.mockClear();
   focusHandler = null;
+  listen.mockClear();
+  launchHandler = null;
+  launchPath = null;
 }
 
 /** The arguments of every call to `command`, in order. */
