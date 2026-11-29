@@ -113,6 +113,17 @@ describe("Branch Actions", () => {
     );
   });
 
+  it("drops a pending Push confirmation when a Branch Action changes the branch", async () => {
+    const panel = await openAlpha();
+
+    await userEvent.click(screen.getByRole("button", { name: "Push" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Switch" }));
+    expect(screen.queryByRole("alertdialog", { name: "Confirm Push" })).not.toBeInTheDocument();
+    await userEvent.keyboard("y");
+
+    expect(callArgs("run_action")).toEqual([]);
+  });
+
   it("keeps the delete and Push confirmations from both taking the same y", async () => {
     const panel = await openAlpha();
 

@@ -10,12 +10,13 @@ use crate::git;
 use crate::repo_status::StatusError;
 use crate::scan::is_repo_root;
 
-/// The Repo's local branches, by name, in git's order (alphabetical).
+/// The Repo's local branches, by name, in git's order (alphabetical). The
+/// name is the ref less `refs/heads/`, never `heads/x` as when a tag shares it.
 pub fn list_branches(root: &Path) -> Result<Vec<String>, StatusError> {
     if !is_repo_root(root) {
         return Err(StatusError::Missing { path: root.display().to_string() });
     }
-    let output = git::run(root, &["for-each-ref", "--format=%(refname:short)", "refs/heads/"])?;
+    let output = git::run(root, &["for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"])?;
     Ok(output.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect())
 }
 

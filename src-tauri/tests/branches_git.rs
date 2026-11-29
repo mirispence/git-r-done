@@ -53,6 +53,16 @@ fn lists_local_branches() {
 }
 
 #[test]
+fn lists_a_branch_by_its_plain_name_when_a_tag_shares_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp);
+    git(&dir, &["branch", "topic"]);
+    git(&dir, &["tag", "topic"]);
+
+    assert_eq!(list_branches(&dir).unwrap(), ["main", "topic"]);
+}
+
+#[test]
 fn create_makes_a_branch_and_switches_to_it() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = repo(&tmp);

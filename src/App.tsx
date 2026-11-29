@@ -383,6 +383,8 @@ export default function App() {
                       onPrompt={askBranch}
                       onPreview={setHoveredBranch}
                       onRun={(action) => {
+                        // A pending Push would otherwise push whichever branch this checks out.
+                        setConfirmingPush(false);
                         markUsed(current);
                         return actions.runBranch(current, action);
                       }}
