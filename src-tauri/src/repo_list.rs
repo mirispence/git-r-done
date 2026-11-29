@@ -29,6 +29,24 @@ pub struct Settings {
     pub excluded: Vec<String>,
 }
 
+/// How the Repo List is ordered (the ordering itself is the UI's job).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RepoSort {
+    /// A–Z by name.
+    Name,
+    /// Repos with uncommitted changes first.
+    Changes,
+    /// Most recent commit first.
+    RecentCommit,
+    /// Last Used, most recent first. Also what an unknown saved value loads
+    /// as, so a sort this version doesn't know can't reset the whole file
+    /// (serde wants that catch-all last).
+    #[default]
+    #[serde(other)]
+    LastUsed,
+}
+
 /// The on-disk shape of `state.json`.
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +56,8 @@ struct State {
     scan_roots: Vec<String>,
     #[serde(default)]
     excluded: Vec<String>,
+    #[serde(default)]
+    sort: RepoSort,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -198,6 +218,16 @@ impl RepoList {
                 repo.last_used = Some(when);
             }
         })
+    }
+
+    /// How the Repo List is ordered; Last Used until the user picks another.
+    pub fn sort(&self) -> RepoSort {
+        self.state.sort
+    }
+
+    /// Saves how the Repo List is ordered.
+    pub fn set_sort(&mut self, sort: RepoSort) -> Result<(), StateError> {
+        self.change(|state| state.sort = sort)
     }
 
     /// Lets rescans find an Excluded Repo again.
@@ -516,5 +546,29 @@ mod tests {
         rescan(&mut list);
 
         assert_eq!(listed_names(&list), ["alpha", "beta"]);
+    }
+
+    #[test]
+    fn the_sort_is_last_used_until_chosen_and_the_choice_survives_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        let mut list = RepoList::load(&state).unwrap();
+        assert_eq!(list.sort(), RepoSort::LastUsed);
+
+        list.set_sort(RepoSort::RecentCommit).unwrap();
+
+        assert_eq!(RepoList::load(&state).unwrap().sort(), RepoSort::RecentCommit);
+        assert!(std::fs::read_to_string(&state).unwrap().contains(r#""sort": "recentCommit""#));
+    }
+
+    #[test]
+    fn a_state_file_from_before_sorting_or_with_an_unknown_sort_loads_as_last_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        std::fs::write(&state, r#"{ "repos": [] }"#).unwrap();
+        assert_eq!(RepoList::load(&state).unwrap().sort(), RepoSort::LastUsed);
+
+        std::fs::write(&state, r#"{ "repos": [], "sort": "byStars" }"#).unwrap();
+        assert_eq!(RepoList::load(&state).unwrap().sort(), RepoSort::LastUsed);
     }
 }

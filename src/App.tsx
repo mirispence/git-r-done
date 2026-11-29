@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   CloudDownload,
@@ -16,26 +16,30 @@ import { ActionPanel } from "@/components/ActionPanel";
 import { ChangesPanel } from "@/components/ChangesPanel";
 import { CommitDialog } from "@/components/CommitDialog";
 import { Button } from "@/components/ui/button";
-import { RepoList } from "@/components/RepoList";
+import { RepoList, RepoListControls } from "@/components/RepoList";
 import { SettingsView } from "@/components/SettingsView";
 import {
   addRepo,
   addScanRoot,
   errorMessage,
+  getRepoSort,
   getSettings,
   listRepos,
   pickFolder,
   removeRepo,
   removeScanRoot,
   rescan,
+  setRepoSort,
   unexcludeRepo,
   type Action,
   type FileAction,
   type Repo,
+  type RepoSort,
   type Settings,
 } from "@/lib/api";
 import { useActions } from "@/lib/useActions";
 import { useChanges, useFileActionCommands } from "@/lib/useChanges";
+import { filterRepos, sortRepos } from "@/lib/repoSort";
 import { isMissing, useRepoStatuses } from "@/lib/useRepoStatuses";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +50,26 @@ export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { statuses, refreshStatus } = useRepoStatuses(repos);
+  const [sort, setSort] = useState<RepoSort>("lastUsed");
+  /** The type-to-filter text; not saved. */
+  const [filter, setFilter] = useState("");
+  /** Whether the user has picked a sort, so the saved one arriving late doesn't undo it. */
+  const sortPicked = useRef(false);
+  /**
+   * When the user ran an Action on a Repo this session. The back end records
+   * Last Used too, but re-reading the list would re-read every Repo Status,
+   * so the Last Used sort takes these instead.
+   */
+  const [usedAt, setUsedAt] = useState<Record<string, number>>({});
+  const shown = useMemo(() => {
+    const used = repos.map((r) => (usedAt[r.path] > (r.lastUsed ?? 0) ? { ...r, lastUsed: usedAt[r.path] } : r));
+    return filterRepos(sortRepos(used, statuses, sort), filter);
+  }, [repos, usedAt, statuses, sort, filter]);
+
+  /** Notes that the user ran an Action on `repo` now, for the Last Used sort. */
+  function markUsed(repo: Repo) {
+    setUsedAt((u) => ({ ...u, [repo.path]: Date.now() }));
+  }
   const actions = useActions(refreshStatus);
   /** The Action under the pointer or focus, for the Command Preview. */
   const [hovered, setHovered] = useState<Action | null>(null);
@@ -93,6 +117,10 @@ export default function App() {
   }
 
   useEffect(() => {
+    run(async () => {
+      const saved = await getRepoSort();
+      if (!sortPicked.current) setSort(saved);
+    });
     // Show the saved list at once, then add whatever the Scan Roots now hold.
     run(async () => {
       await showList(listRepos);
@@ -125,6 +153,12 @@ export default function App() {
       await showList(() => addScanRoot(folder));
       if (showSettings) setSettings(await getSettings());
     });
+  }
+
+  function onSort(next: RepoSort) {
+    sortPicked.current = true;
+    setSort(next);
+    run(() => setRepoSort(next));
   }
 
   function onRescan() {
@@ -176,6 +210,7 @@ export default function App() {
   async function onCommit(repo: Repo, commit: FileAction, push: boolean) {
     // The clicked button is disabled now, so it won't report leaving.
     setPreviewPush(false);
+    markUsed(repo);
     const ok = await actions.runFile(repo, commit);
     if (!ok || selectedRef.current !== repo.path) return;
     closeCommit();
@@ -186,6 +221,7 @@ export default function App() {
   async function onAbort(repo: Repo, abort: FileAction) {
     // The clicked button is disabled now, so it won't report leaving.
     setHoveredFile(null);
+    markUsed(repo);
     const ok = await actions.runFile(repo, abort);
     if (ok && selectedRef.current === repo.path) closeCommit();
   }
@@ -257,7 +293,11 @@ export default function App() {
             {error}
           </p>
         )}
-        <RepoList repos={repos} statuses={statuses} selected={selected} onSelect={select} />
+        <RepoListControls sort={sort} onSort={onSort} filter={filter} onFilter={setFilter} />
+        {repos.length > 0 && shown.length === 0 && (
+          <p className="px-3 text-xs text-muted-foreground">No Repo names match “{filter.trim()}”.</p>
+        )}
+        <RepoList repos={shown} statuses={statuses} selected={selected} onSelect={select} />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="relative flex min-h-0 flex-1 flex-col">
@@ -295,6 +335,7 @@ export default function App() {
                     onRun={(action) => {
                       // The clicked button is disabled now, so it won't report leaving.
                       setHovered(null);
+                      markUsed(current);
                       actions.run(current, action, true);
                     }}
                   />
@@ -306,7 +347,10 @@ export default function App() {
                     error={changes.error}
                     disabled={!actions.ready || !!running}
                     onPreview={setHoveredFile}
-                    onRun={(action) => actions.runFile(current, action)}
+                    onRun={(action) => {
+                      markUsed(current);
+                      return actions.runFile(current, action);
+                    }}
                     onCommit={() => {
                     // An unanswered Push confirmation would otherwise still take y/n from the Commit Message.
                     setConfirmingPush(false);

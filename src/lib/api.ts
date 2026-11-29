@@ -56,6 +56,19 @@ export function removeScanRoot(path: string): Promise<Settings> {
   return invoke<Settings>("remove_scan_root", { path });
 }
 
+/** How the Repo List is ordered: Last Used, A–Z, uncommitted changes first, or most recent commit. */
+export type RepoSort = "lastUsed" | "name" | "changes" | "recentCommit";
+
+/** The saved order of the Repo List (Last Used until the user picks another). */
+export function getRepoSort(): Promise<RepoSort> {
+  return invoke<RepoSort>("repo_sort");
+}
+
+/** Saves the order of the Repo List, so it survives restarts. */
+export function setRepoSort(sort: RepoSort): Promise<void> {
+  return invoke<void>("set_repo_sort", { sort });
+}
+
 /** A Repo's current branch, or the commit a detached HEAD points at. */
 export type Head = { kind: "branch"; name: string } | { kind: "detached"; commit: string };
 
@@ -65,6 +78,8 @@ export type RepoStatus = {
   dirty: boolean;
   /** Ahead/behind counts; null when the branch has no upstream. */
   upstream: { ahead: number; behind: number } | null;
+  /** When HEAD was committed, in milliseconds since the Unix epoch; null before the first commit. */
+  lastCommit?: number | null;
 };
 
 /** Reads a Repo's Repo Status from local git (never the remote). Rejects with kind "missing" for a Missing Repo. */

@@ -27,7 +27,7 @@ A Repo the user removed from the list that sits under a Scan Root; rescans skip 
 _Avoid_: Ignored, hidden
 
 **Repo Status**:
-A Repo's current branch, whether it has uncommitted changes, and how far it is ahead of or behind its remote, as known locally without contacting the remote.
+A Repo's current branch, whether it has uncommitted changes, how far it is ahead of or behind its remote, and when its latest commit was made, as known locally without contacting the remote.
 _Avoid_: State, health
 
 ### Running commands
@@ -65,3 +65,7 @@ _Avoid_: Init, publish, bootstrap
 **Last Used**:
 When the user last ran an Action on a Repo through this tool.
 _Avoid_: Last modified, recent
+
+**Repo Sort**:
+How the Repo List is ordered: Last Used (the default), A–Z, uncommitted changes first, or most recent commit, each breaking ties by name. The choice is saved.
+_Avoid_: View, order mode

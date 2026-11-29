@@ -38,6 +38,8 @@ export function ActionPanel(props: Props) {
   useEffect(() => {
     if (!confirmingPush) return;
     const onKey = (e: KeyboardEvent) => {
+      // Text typed into a field (the Repo filter, say) is never an answer, so it can't authorise a push.
+      if (isEditable(e.target)) return;
       const key = e.key.toLowerCase();
       if (key !== "y" && key !== "n" && key !== "escape") return;
       e.preventDefault();
@@ -84,5 +86,13 @@ export function ActionPanel(props: Props) {
         </div>
       )}
     </div>
+  );
+}
+
+/** Whether keys pressed in `target` are text entry rather than shortcuts. */
+function isEditable(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
   );
 }

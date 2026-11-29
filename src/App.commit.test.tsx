@@ -235,6 +235,19 @@ describe("Commit dialog", () => {
     expect(within(dialog).getByRole("textbox", { name: "Commit Message" })).toHaveValue("yes");
   });
 
+  it("never takes y typed into the Repo filter as answering a Push confirmation", async () => {
+    await openAlpha();
+    await userEvent.click(await screen.findByRole("button", { name: "Push" }));
+
+    const filter = screen.getByRole("searchbox", { name: "Filter Repos" });
+    await userEvent.type(filter, "y");
+    await userEvent.keyboard("{Escape}");
+
+    expect(filter).toHaveValue("y");
+    expect(callArgs("run_action")).toEqual([]);
+    expect(screen.getByRole("alertdialog", { name: "Confirm Push" })).toBeInTheDocument();
+  });
+
   it("won't commit a rename while a new file at its old path is left out", async () => {
     const renamed = { ...changed("b.txt", "renamed", true), origPath: "a.txt" };
     await openAlpha([renamed, changed("a.txt", "untracked")]);
