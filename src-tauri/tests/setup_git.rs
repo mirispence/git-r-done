@@ -226,3 +226,15 @@ fn the_checks_change_no_files_or_git_state() {
 
     assert_eq!((snapshot(&dir), snapshot(&plain)), before);
 }
+
+#[test]
+fn a_status_git_cannot_read_is_blocking_not_clean() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo(&tmp, "work");
+    std::fs::write(dir.join(".git").join("index"), "not an index").unwrap();
+
+    let found = check_folder(&dir);
+
+    assert_eq!(find(&found, "can't read the folder's uncommitted changes").level, Level::Error);
+    assert!(!found.checks.iter().any(|c| c.text == "No uncommitted changes"), "{:#?}", found.checks);
+}

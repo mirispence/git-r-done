@@ -287,13 +287,19 @@ fn folder_checks(r: &mut Runner, folder: &Path, max_bytes: u64) -> (Vec<Check>, 
                 Some(b) => check(Level::Ok, format!("Has commits; the current branch is {b}")),
                 None => check(Level::Warn, "Has commits, but HEAD is detached (not on a branch), so pushing will fail"),
             });
-            checks.push(if facts.dirty {
-                check(Level::Warn, "There are uncommitted changes; Setup will ask whether to commit them")
-            } else {
-                check(Level::Ok, "No uncommitted changes")
-            });
+            if status.ok() {
+                checks.push(if facts.dirty {
+                    check(Level::Warn, "There are uncommitted changes; Setup will ask whether to commit them")
+                } else {
+                    check(Level::Ok, "No uncommitted changes")
+                });
+            }
         } else {
             checks.push(check(Level::Info, "No commits yet; Setup will make the first commit"));
+        }
+        if !status.ok() {
+            let reason = status.stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("git status failed");
+            checks.push(check(Level::Error, format!("git can't read the folder's uncommitted changes: {reason}")));
         }
         let origin = r.run("git", &["remote", "get-url", "origin"], true, false);
         if origin.ok() {
@@ -417,7 +423,7 @@ pub fn check_github(dir: &Path, owner: Option<&str>, name: &str) -> GithubCheck 
 
 fn github_check(r: &mut Runner, owner: Option<&str>, name: &str) -> (Check, Option<String>) {
     if !valid_repo_name(name) {
-        return (check(Level::Error, "The repository name is empty or not allowed"), None);
+        return (check(Level::Error, "The repository name is empty, too long (over 100 characters) or not allowed"), None);
     }
     let Some(owner) = owner else {
         return (check(Level::Error, "GitHub can't be checked for the name while your GitHub username is unknown"), None);
@@ -450,9 +456,12 @@ pub fn sanitize_repo_name(name: &str) -> String {
         .collect()
 }
 
+/// The longest repository name GitHub takes.
+const MAX_NAME_LEN: usize = 100;
+
 /// Whether GitHub would take `name` (already sanitized) as a repository name.
 pub fn valid_repo_name(name: &str) -> bool {
-    !matches!(name, "" | "." | "..")
+    !matches!(name, "" | "." | "..") && name.len() <= MAX_NAME_LEN
 }
 
 /// The project types `folder` holds, from the files at its top.
@@ -480,7 +489,7 @@ pub fn detect_project_types(folder: &Path) -> Vec<ProjectType> {
 pub fn gitignore_ignores_env(text: &str) -> bool {
     let target: Vec<char> = ".env".chars().collect();
     let mut ignored = false;
-    for line in text.lines().map(str::trim) {
+    for line in text.lines().map(trim_trailing_spaces) {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -500,6 +509,14 @@ pub fn gitignore_ignores_env(text: &str) -> bool {
         }
     }
     ignored
+}
+
+/// A `.gitignore` line as git reads it: trailing spaces dropped unless
+/// escaped with `\`; leading spaces kept, as part of the name.
+fn trim_trailing_spaces(line: &str) -> &str {
+    let line = line.trim_end_matches('\r');
+    let trimmed = line.trim_end_matches(' ');
+    if trimmed.ends_with('\\') && trimmed.len() < line.len() { &line[..trimmed.len() + 1] } else { trimmed }
 }
 
 /// Whether `text` matches a shell-style `pattern`: `*`, `?`, `[a-z]` and
@@ -564,6 +581,8 @@ mod tests {
         assert!(!valid_repo_name(".."));
         assert!(valid_repo_name(".github"));
         assert!(valid_repo_name("git-r-done"));
+        assert!(valid_repo_name(&"a".repeat(100)));
+        assert!(!valid_repo_name(&"a".repeat(101)), "GitHub takes at most 100 characters");
     }
 
     fn touch(dir: &Path, names: &[&str]) {
@@ -608,7 +627,7 @@ mod tests {
         assert!(gitignore_ignores_env(".env\n"));
         assert!(gitignore_ignores_env("/.env"));
         assert!(gitignore_ignores_env("**/.env"));
-        assert!(gitignore_ignores_env("  .env  "));
+        assert!(gitignore_ignores_env(".env  "), "trailing spaces are dropped");
         assert!(gitignore_ignores_env("*.env"));
         assert!(gitignore_ignores_env(".env*"));
         assert!(gitignore_ignores_env(".en[uvw]"));
@@ -619,6 +638,8 @@ mod tests {
         assert!(!gitignore_ignores_env(".env/"), "directory-only");
         assert!(!gitignore_ignores_env("config/.env"), "a deeper path");
         assert!(!gitignore_ignores_env(".env.example"));
+        assert!(!gitignore_ignores_env("  .env"), "leading spaces are part of the name");
+        assert!(!gitignore_ignores_env(".env\\ "), "an escaped trailing space is kept");
         assert!(!gitignore_ignores_env(".en[!v]"));
         assert!(gitignore_ignores_env("\\.env"), "an escaped dot is a plain dot");
     }
