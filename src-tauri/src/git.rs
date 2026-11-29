@@ -45,6 +45,12 @@ pub fn run_program_combined(program: &str, dir: &Path, args: &[&str]) -> std::io
     Ok((out.status.success(), text.trim_end().to_string()))
 }
 
+/// Runs `program` (git or gh) in `dir` and returns everything it produced:
+/// exit status, stdout and stderr kept apart.
+pub fn run_program_output(program: &str, dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    command_of(program, dir, args).output()
+}
+
 /// Runs git in `dir` and returns its stdout.
 pub fn run(dir: &Path, args: &[&str]) -> Result<String, GitError> {
     let out = command(dir, args).output()?;

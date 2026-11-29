@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   CloudDownload,
+  FolderCog,
   FolderPlus,
   FolderSearch,
   GitBranch,
@@ -21,6 +22,7 @@ import { PrPanel, type PrDraft } from "@/components/PrPanel";
 import { Button } from "@/components/ui/button";
 import { RepoList, RepoListControls } from "@/components/RepoList";
 import { SettingsView } from "@/components/SettingsView";
+import { SetupPanel } from "@/components/SetupPanel";
 import {
   addRepo,
   addScanRoot,
@@ -105,6 +107,8 @@ export default function App() {
   const [draft, setDraft] = useState<FileAction | null>(null);
   /** Whether Commit & Push is under the pointer or focus. */
   const [previewPush, setPreviewPush] = useState(false);
+  /** The folder whose Setup checks are showing, and how many times one was picked, so picking it again re-checks. */
+  const [setup, setSetup] = useState<{ folder: string; pick: number } | null>(null);
   /** The selected Repo, read after an await to tell whether the user has moved on. */
   const selectedRef = useRef<string | null>(null);
 
@@ -191,6 +195,17 @@ export default function App() {
     });
   }
 
+  /** Picks a folder and shows its Setup checks in place of the selected Repo. */
+  async function onSetUpFolder() {
+    const folder = await pickFolder("Set Up Folder");
+    if (!folder) return;
+    selectedRef.current = null;
+    setSelected(null);
+    setShowSettings(false);
+    closeCommit();
+    setSetup((s) => ({ folder, pick: (s?.pick ?? 0) + 1 }));
+  }
+
   async function onAddScanRoot() {
     const folder = await pickFolder("Add Scan Root");
     if (!folder) return;
@@ -238,6 +253,7 @@ export default function App() {
     selectedRef.current = path;
     setSelected(path);
     setShowSettings(false);
+    setSetup(null);
     setConfirmingPush(false);
     setHovered(null);
     setHoveredFile(null);
@@ -375,7 +391,7 @@ export default function App() {
             </IconButton>
           </span>
         </div>
-        <div className="flex gap-1 px-1.5 pb-2">
+        <div className="flex flex-wrap gap-1 px-1.5 pb-2">
           <Button variant="ghost" size="sm" onClick={onAddRepo}>
             <FolderPlus />
             Add Repo…
@@ -383,6 +399,10 @@ export default function App() {
           <Button variant="ghost" size="sm" onClick={onAddScanRoot}>
             <FolderSearch />
             Add Scan Root…
+          </Button>
+          <Button variant="ghost" size="sm" onClick={onSetUpFolder}>
+            <FolderCog />
+            Set Up Folder…
           </Button>
         </div>
         {error && (
@@ -404,11 +424,17 @@ export default function App() {
             className={cn(
               "flex flex-1 flex-col items-center gap-2 overflow-y-auto p-6 text-muted-foreground",
               // Settings and a Repo's changes can outgrow the window; centring would push their top out of scroll reach.
-              showSettings || current ? "justify-start" : "justify-center",
+              showSettings || setup || current ? "justify-start" : "justify-center",
             )}
           >
             {showSettings ? (
               <SettingsView settings={settings} onRemoveScanRoot={onRemoveScanRoot} onUnexclude={onUnexclude} />
+            ) : setup ? (
+              <SetupPanel
+                key={setup.pick}
+                folder={setup.folder}
+                onLog={(runs) => actions.record(setup.folder.split(/[\\/]/).filter(Boolean).pop() ?? setup.folder, runs)}
+              />
             ) : current ? (
               <>
                 <GitBranch className="size-6" />

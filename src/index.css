@@ -43,6 +43,9 @@
   --change-added: oklch(0.527 0.154 150.069);
   --change-modified: oklch(0.555 0.163 48.998);
   --change-renamed: oklch(0.5 0.134 242.749);
+  /* Setup check levels. */
+  --level-ok: oklch(0.527 0.154 150.069);
+  --level-warn: oklch(0.555 0.163 48.998);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -76,6 +79,8 @@
     --change-added: oklch(0.765 0.177 163.223);
     --change-modified: oklch(0.828 0.189 84.429);
     --change-renamed: oklch(0.746 0.16 232.661);
+    --level-ok: oklch(0.765 0.177 163.223);
+    --level-warn: oklch(0.828 0.189 84.429);
   }
 }
 
@@ -116,6 +121,8 @@
   --color-change-added: var(--change-added);
   --color-change-modified: var(--change-modified);
   --color-change-renamed: var(--change-renamed);
+  --color-level-ok: var(--level-ok);
+  --color-level-warn: var(--level-warn);
 }
 
 @layer base {
