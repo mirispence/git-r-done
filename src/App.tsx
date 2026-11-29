@@ -260,6 +260,19 @@ export default function App() {
     if (then === "pr" && "message" in commit) setPrDraft({ title: commit.message.split(/\r?\n/)[0].trim(), body: "" });
   }
 
+  /**
+   * Runs a PR flow Action. An opened PR closes the PR form, unless the user
+   * has moved to another Repo meanwhile, whose own draft it must not touch.
+   */
+  async function onPr(repo: Repo, action: PrAction) {
+    // A pending Push would otherwise push whichever branch this checks out.
+    setConfirmingPush(false);
+    markUsed(repo);
+    const result = await actions.runPr(repo, action);
+    if (result.ok && action.kind === "openPr" && selectedRef.current === repo.path) setPrDraft(null);
+    return result;
+  }
+
   /** Abandons the Unfinished Merge; once that's done, closes the dialog. */
   async function onAbort(repo: Repo, abort: FileAction) {
     // The clicked button is disabled now, so it won't report leaving.
@@ -452,18 +465,15 @@ export default function App() {
                       disabled={!actions.ready}
                       draft={prDraft}
                       onDraft={(draft) => {
-                        // An unanswered Push or delete confirmation would otherwise take y/n from the PR form.
-                        if (draft) askPush(false);
-                        if (draft) setBranchPrompt(null);
+                        if (draft) {
+                          // An unanswered Push or delete confirmation would otherwise take y/n from the PR form.
+                          setConfirmingPush(false);
+                          setBranchPrompt(null);
+                        }
                         setPrDraft(draft);
                       }}
                       onPreview={setHoveredPr}
-                      onRun={(action) => {
-                        // A pending Push would otherwise push whichever branch this checks out.
-                        setConfirmingPush(false);
-                        markUsed(current);
-                        return actions.runPr(current, action);
-                      }}
+                      onRun={(action) => onPr(current, action)}
                     />
                   </div>
                 )}

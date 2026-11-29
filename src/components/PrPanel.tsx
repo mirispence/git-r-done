@@ -4,6 +4,9 @@ import { GitBranchPlus, GitPullRequestArrow, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { prLink, type ActionRun, type PrAction } from "@/lib/api";
 
+/** Stands in for the link when gh opened the PR but printed none. */
+const NO_LINK = "";
+
 /** The PR being written before it is opened: both editable, nothing added to either. */
 export type PrDraft = { title: string; body: string };
 
@@ -80,10 +83,9 @@ export function PrPanel(props: Props) {
   async function onOpen(e: React.FormEvent) {
     e.preventDefault();
     if (!open || off) return;
+    // On success the parent closes the form, if this Repo is still the one shown.
     const { ok, runs } = await run(open);
-    if (!ok) return;
-    setLink(prLink(runs[runs.length - 1]?.output ?? ""));
-    onDraft(null);
+    if (ok) setLink(prLink(runs[runs.length - 1]?.output ?? "") ?? NO_LINK);
   }
 
   function copyLink(e: React.MouseEvent) {
@@ -197,6 +199,9 @@ export function PrPanel(props: Props) {
             </Button>
           </div>
         </form>
+      )}
+      {link === NO_LINK && (
+        <p className="text-xs">The PR was opened, but gh printed no link: see the log for its output.</p>
       )}
       {link && (
         <p className="text-xs">

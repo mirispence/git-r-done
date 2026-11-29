@@ -5,7 +5,7 @@ import { vi } from "vitest";
 import App from "./App";
 import type { ChangedFile, RepoStatus } from "./lib/api";
 import { row } from "./test/repoList";
-import { backend, callArgs, type FakePr } from "./test/tauri";
+import { backend, callArgs, invoke, type FakePr } from "./test/tauri";
 
 const ALPHA = { path: "E:\\code\\alpha", name: "alpha" };
 
@@ -83,6 +83,38 @@ describe("PR flow", () => {
     ]);
     expect(await within(panel).findByRole("link", { name: PR_URL })).toHaveAttribute("href", PR_URL);
     expect(within(panel).queryByRole("textbox", { name: "PR title" })).not.toBeInTheDocument();
+  });
+
+  it("never clears another Repo's PR draft when a PR finishes late", async () => {
+    const BETA = { path: "E:\\code\\beta", name: "beta" };
+    backend({
+      repos: [ALPHA, BETA],
+      statuses: { [ALPHA.path]: ON_TASK, [BETA.path]: ON_TASK },
+      pr: { [ALPHA.path]: { url: PR_URL, latestCommit: "alpha work" }, [BETA.path]: { latestCommit: "beta work" } },
+    });
+    // Alpha's PR is held open until released.
+    const fake = invoke.getMockImplementation()!;
+    let release = () => {};
+    invoke.mockImplementation(async (command: string, args?: { path: string }) => {
+      if (command === "run_pr_action" && args?.path === ALPHA.path) await new Promise<void>((r) => (release = r));
+      return fake(command, args);
+    });
+    render(<App />);
+    await userEvent.click(within(await row("alpha")).getByRole("button"));
+    let panel = await screen.findByRole("region", { name: "Pull Requests" });
+    await vi.waitFor(() => expect(within(panel).getByRole("button", { name: "Open PR…" })).toBeEnabled());
+    await userEvent.click(within(panel).getByRole("button", { name: "Open PR…" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Push & Open PR" }));
+
+    await userEvent.click(within(await row("beta")).getByRole("button"));
+    panel = await screen.findByRole("region", { name: "Pull Requests" });
+    await vi.waitFor(() => expect(within(panel).getByRole("button", { name: "Open PR…" })).toBeEnabled());
+    await userEvent.click(within(panel).getByRole("button", { name: "Open PR…" }));
+    release();
+
+    await vi.waitFor(() => expect(callArgs("run_pr_action")).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(within(panel).getByRole("textbox", { name: "PR title" })).toHaveValue("beta work");
   });
 
   it("won't open a PR from the Main Branch", async () => {

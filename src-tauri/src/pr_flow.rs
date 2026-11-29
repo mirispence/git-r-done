@@ -6,7 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{ActionRun, program_line, run_program_step};
-use crate::git;
+use crate::git::{self, GitError};
 use crate::repo_status::StatusError;
 use crate::scan::is_repo_root;
 
@@ -143,14 +143,39 @@ pub fn run_pr_action(root: &Path, action: &PrAction) -> Result<Vec<ActionRun>, S
     }
     let mut runs: Vec<ActionRun> = Vec::new();
     for (program, args) in action.steps(&main) {
-        let run = run_program_step(root, program, &args)?;
+        let mut run = run_or_report(root, program, &args)?;
         let ok = run.ok;
+        if !ok && args.first().is_some_and(|a| a == "pull") && !has_upstream(root, &main) {
+            run.explanation = Some(format!(
+                "{main} has no remote branch to pull from, so it couldn't be brought up to date. Push {main} \
+                 first, or set its upstream, then try again."
+            ));
+        }
         runs.push(run);
         if !ok {
             break;
         }
     }
     Ok(runs)
+}
+
+/// Whether `branch` tracks a remote branch.
+fn has_upstream(root: &Path, branch: &str) -> bool {
+    git::run(root, &["rev-parse", "--quiet", "--verify", &format!("{branch}@{{upstream}}")]).is_ok()
+}
+
+/// Runs one step; a program that won't start (gh not installed, say) is a
+/// failed step, not an error, so the steps that already ran keep their results.
+fn run_or_report(root: &Path, program: &'static str, args: &[String]) -> Result<ActionRun, StatusError> {
+    match run_program_step(root, program, args) {
+        Err(StatusError::Git(GitError::Spawn(e))) => Ok(ActionRun {
+            command: program_line(program, args),
+            ok: false,
+            output: format!("could not run {program}: {e}"),
+            explanation: Some(format!("{program} couldn't be started. Check that it is installed and on PATH.")),
+        }),
+        other => other,
+    }
 }
 
 /// What the PR flow needs to know of a Repo before running.
@@ -175,6 +200,15 @@ pub fn pr_info(root: &Path) -> Result<PrInfo, StatusError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_that_will_not_start_is_a_failed_step_not_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let run = run_or_report(tmp.path(), "no-such-program-git-r-done", &["pr".into()]).unwrap();
+        assert!(!run.ok);
+        assert_eq!(run.command, "no-such-program-git-r-done pr");
+        assert!(run.explanation.as_deref().unwrap().contains("PATH"), "{run:?}");
+    }
 
     #[test]
     fn names_a_task_branch_from_its_issue_and_short_name() {

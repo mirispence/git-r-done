@@ -96,7 +96,8 @@ pub fn run_history_action(root: &Path, action: &HistoryAction) -> Result<Vec<Act
         }
         HistoryAction::StashPop if stash_before.is_none() => Some("There is nothing stashed to pop.".into()),
         HistoryAction::StashPop if conflicted_before => Some(
-            "The stash can't be popped while files have unresolved conflicts. Nothing was applied and the stash              is untouched. Resolve the conflicts and stage each file, then pop again."
+            "The stash can't be popped while files have unresolved conflicts. Nothing was applied and the stash \
+             is untouched. Resolve the conflicts and stage each file, then pop again."
                 .into(),
         ),
         HistoryAction::StashPop => {

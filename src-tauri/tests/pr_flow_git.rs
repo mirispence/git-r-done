@@ -141,3 +141,18 @@ fn opening_a_pr_from_the_main_branch_is_refused_before_anything_runs() {
     assert!(matches!(refused, Err(StatusError::Refused { .. })), "{refused:?}");
     assert_ne!(rev(&r.mine, "HEAD"), rev(&r.mine, "origin/main"), "nothing was pushed");
 }
+
+#[test]
+fn a_main_branch_with_nothing_to_pull_from_is_explained() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = repo_on(&tmp, "work", "main");
+    git(&dir, &["switch", "-q", "-c", "9-pr-flow"]);
+
+    let runs = run_pr_action(&dir, &PrAction::BackToMain).unwrap();
+
+    assert_eq!(head_branch(&dir), "main");
+    let pull = runs.last().unwrap();
+    assert!(!pull.ok);
+    let explanation = pull.explanation.as_deref().unwrap();
+    assert!(explanation.contains("main") && explanation.contains("remote") && !explanation.contains("  "), "{explanation}");
+}
