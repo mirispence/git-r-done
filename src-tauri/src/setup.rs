@@ -272,6 +272,13 @@ fn folder_checks(r: &mut Runner, folder: &Path, max_bytes: u64) -> (Vec<Check>, 
         let reason = top.stderr.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("unknown error");
         checks.push(check(Level::Error, format!("The folder has a .git entry that git can't use: {reason}")));
         return (checks, None);
+    } else if r.run("git", &["rev-parse", "--is-inside-git-dir"], true, false).stdout.trim() == "true" {
+        // A bare repository, or a repository's own .git folder: git data, not a project.
+        checks.push(check(
+            Level::Error,
+            "The folder holds git's own data (a bare repository or a .git folder), not a project. Choose the project folder instead.",
+        ));
+        return (checks, None);
     } else {
         checks.push(check(Level::Info, "Not a git repository yet; Setup will initialise it on branch main"));
     }

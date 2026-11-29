@@ -238,3 +238,18 @@ fn a_status_git_cannot_read_is_blocking_not_clean() {
     assert_eq!(find(&found, "can't read the folder's uncommitted changes").level, Level::Error);
     assert!(!found.checks.iter().any(|c| c.text == "No uncommitted changes"), "{:#?}", found.checks);
 }
+
+#[test]
+fn a_bare_repo_or_a_git_folder_is_blocking() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bare = tmp.path().join("bare.git");
+    git(tmp.path(), &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    let work = repo(&tmp, "work");
+
+    for dir in [bare, work.join(".git")] {
+        let found = check_folder(&dir);
+
+        assert!(found.facts.is_none(), "{dir:?}");
+        assert_eq!(find(&found, "git's own data").level, Level::Error, "{dir:?}");
+    }
+}
