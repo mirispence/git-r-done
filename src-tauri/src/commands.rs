@@ -12,6 +12,7 @@ use crate::actions::{self, Action, ActionRun};
 use crate::branches::{self, BranchAction};
 use crate::changes::{self, ChangedFile, FileAction, UnfinishedMerge};
 use crate::git::GitError;
+use crate::history::{self, HistoryAction};
 use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, RepoSort, Settings, StateError};
 use crate::repo_status::{RepoStatus, StatusError, read_status};
 use crate::scan::{find_repos, find_repos_under, is_repo_root};
@@ -289,4 +290,29 @@ pub async fn run_branch_action(
     validate_branch(&action)?;
     let _busy = start_action(&path, true, &list, &busy)?;
     Ok(blocking(move || branches::run_branch_action(Path::new(&path), &action)).await??)
+}
+
+fn validate_history(action: &HistoryAction) -> Result<(), UiError> {
+    action.validate().map_err(|message| UiError { kind: "invalid", message: message.into() })
+}
+
+/// The Command Preview of a History Action: each step's command line.
+#[tauri::command]
+pub fn history_action_commands(action: HistoryAction) -> Result<Vec<String>, UiError> {
+    validate_history(&action)?;
+    Ok(action.command_lines())
+}
+
+/// Runs a History Action (log, stash, stash pop) like `run_file_action`.
+/// Returns a run per step that ran; a failed step stops the rest.
+#[tauri::command]
+pub async fn run_history_action(
+    path: String,
+    action: HistoryAction,
+    list: ListState<'_>,
+    busy: tauri::State<'_, BusyRepos>,
+) -> Result<Vec<ActionRun>, UiError> {
+    validate_history(&action)?;
+    let _busy = start_action(&path, true, &list, &busy)?;
+    Ok(blocking(move || history::run_history_action(Path::new(&path), &action)).await??)
 }

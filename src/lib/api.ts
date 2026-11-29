@@ -212,6 +212,24 @@ export function runBranchAction(path: string, action: BranchAction): Promise<Act
   return invoke<ActionRun[]>("run_branch_action", { path, action });
 }
 
+/**
+ * An Action on a Repo's history or its stash. Log lists the current branch's
+ * last `count` commits, newest first, one per line: hash, author, relative
+ * date and subject, tab-separated. Stash saves uncommitted changes, untracked
+ * files too; StashPop restores the latest stash (git keeps it if it conflicts).
+ */
+export type HistoryAction = { kind: "log"; count: number } | { kind: "stash" } | { kind: "stashPop" };
+
+/** The Command Preview of a History Action, one line per step. Rejects with kind "invalid" for a Log count outside 1–500. */
+export function historyActionCommands(action: HistoryAction): Promise<string[]> {
+  return invoke<string[]>("history_action_commands", { action });
+}
+
+/** Runs a History Action on a Repo; it counts as used. Resolves and rejects like `runFileAction`. */
+export function runHistoryAction(path: string, action: HistoryAction): Promise<ActionRun[]> {
+  return invoke<ActionRun[]>("run_history_action", { path, action });
+}
+
 /** Opens the folder picker; null when cancelled. */
 export async function pickFolder(title: string): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title });
