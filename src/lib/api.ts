@@ -173,14 +173,16 @@ export function repoChanges(path: string): Promise<Changes> {
  * those of them git doesn't track yet, which are added first. Finish stages
  * `stage`, then commits everything staged, finishing the Unfinished Merge
  * (and, when `queued`, carries on with the commits queued after it); Abort
- * abandons it.
+ * abandons it; Skip drops the commit under way in a cherry-pick or revert,
+ * carrying on with any queued after it.
  */
 export type FileAction =
   | { kind: "stage"; paths: string[] }
   | { kind: "unstage"; paths: string[] }
   | { kind: "commit"; paths: string[]; untracked: string[]; message: string }
   | { kind: "finish"; merge: MergeKind; stage: string[]; message: string; queued: boolean }
-  | { kind: "abort"; merge: MergeKind };
+  | { kind: "abort"; merge: MergeKind }
+  | { kind: "skip"; merge: MergeKind };
 
 /** The Command Preview of a file Action, one line per step. Rejects with kind "invalid" for no files or an empty Commit Message. */
 export function fileActionCommands(action: FileAction): Promise<string[]> {

@@ -348,8 +348,12 @@ export default function App() {
     return result;
   }
 
-  /** Abandons the Unfinished Merge; once that's done, closes the dialog. */
-  async function onAbort(repo: Repo, abort: FileAction) {
+  /**
+   * Abandons the Unfinished Merge, or skips its commit under way; once that's
+   * done, closes the dialog. A skip that stops at a queued commit's conflict
+   * fails, so the dialog stays and starts afresh with that commit.
+   */
+  async function onAbortOrSkip(repo: Repo, abort: FileAction) {
     // The clicked button is disabled now, so it won't report leaving.
     setHoveredFile(null);
     markUsed(repo);
@@ -643,7 +647,8 @@ export default function App() {
               onPreviewPush={setPreviewPush}
               onPreview={setHoveredFile}
               onSubmit={(commit, then) => onCommit(current, commit, then)}
-              onAbort={(abort) => onAbort(current, abort)}
+              onAbort={(abort) => onAbortOrSkip(current, abort)}
+              onSkip={(skip) => onAbortOrSkip(current, skip)}
               onCancel={closeCommit}
             />
           )}

@@ -69,8 +69,10 @@ type Backend = {
   found?: Record<string, Repo[]>;
   /** Changed files per path; unlisted paths have none. Staging and committing change them. */
   changes?: Record<string, ChangedFile[]>;
-  /** The Unfinished Merge per path; unlisted paths have none. Finishing or aborting ends it. */
+  /** The Unfinished Merge per path; unlisted paths have none. Finishing, aborting or skipping ends it. */
   unfinished?: Record<string, UnfinishedMerge>;
+  /** Per path, the queued commit a skip stops at with a conflict: the skip fails, and this is then under way. */
+  skipStopsAt?: Record<string, { unfinished: UnfinishedMerge; files: ChangedFile[] }>;
   /** The saved sort; Last Used when unset. */
   sort?: RepoSort;
   /** Whether the window was left pinned on top; unpinned when unset. */
@@ -170,6 +172,8 @@ export function fakeFileCommands(action: FileAction): string[] {
       ];
     case "abort":
       return [`git ${GIT_NAMES[action.merge]} --abort`];
+    case "skip":
+      return [`git ${GIT_NAMES[action.merge]} --skip`];
   }
 }
 
@@ -228,6 +232,7 @@ export function backend({
   found = {},
   changes = {},
   unfinished = {},
+  skipStopsAt = {},
   sort = "lastUsed",
   pinned = false,
   branches = {},
@@ -274,7 +279,14 @@ export function backend({
 
   const fileAction = (path: string, action: FileAction) => {
     const files = state.changes[path] ?? [];
-    if (action.kind === "finish" || action.kind === "abort") {
+    const stop = action.kind === "skip" ? skipStopsAt[path] : undefined;
+    if (stop) {
+      state.changes[path] = stop.files;
+      state.unfinished[path] = stop.unfinished;
+      const [command] = fakeFileCommands(action);
+      return [{ command, ok: false, output: "CONFLICT (content)", explanation: null }];
+    }
+    if (action.kind === "finish" || action.kind === "abort" || action.kind === "skip") {
       state.changes[path] = [];
       delete state.unfinished[path];
     } else if (action.kind === "commit") {
