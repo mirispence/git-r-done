@@ -285,6 +285,11 @@ fn each_step_shows_its_exact_command_line() {
     );
     let unstage = FileAction::Unstage { paths: paths(&["a.txt"]) };
     assert_eq!(unstage.command_lines(), vec!["git --literal-pathspecs reset -q -- a.txt"]);
+    // PowerShell ends a single-quoted string at curly single quotes too, so they are doubled like '.
+    assert_eq!(
+        commit(&["x"], &[], "It’s ‘done’ ‚ok‛").command_lines(),
+        vec!["git --literal-pathspecs commit -m 'It’’s ‘‘done’’ ‚‚ok‛‛' -- x"]
+    );
     // PowerShell 7.3+ passes single-quoted text to git exactly, backslashes and all.
     assert_eq!(
         commit(&["x"], &[], r#"a\"b ends\"#).command_lines(),
