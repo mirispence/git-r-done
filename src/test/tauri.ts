@@ -5,6 +5,7 @@ import type {
   BranchAction,
   ChangedFile,
   FileAction,
+  FolderFacts,
   GithubCheck,
   HistoryAction,
   MergeKind,
@@ -12,6 +13,8 @@ import type {
   Repo,
   RepoSort,
   RepoStatus,
+  PlannedStep,
+  SetupAnswers,
   SetupChecks,
   UnfinishedMerge,
 } from "@/lib/api";
@@ -82,7 +85,41 @@ type Backend = {
   setup?: Record<string, SetupChecks>;
   /** GitHub repository names that already exist, as `owner/name`. */
   githubRepos?: string[];
+  /** How running Setup goes: the command that fails (by its place in the plan), and the GitHub address read after. */
+  setupRun?: { failAt?: number; url?: string };
 };
+
+/** The fake's Setup plan, built as the back end builds it, for the answers the tests give. */
+export function fakeSetupPlan(facts: FolderFacts, answers: SetupAnswers): PlannedStep[] {
+  const steps: PlannedStep[] = [];
+  if (!facts.isRepo) steps.push({ description: "Initialise git on branch main", commands: ["git init -b main"] });
+  if (!facts.hasGitignore) {
+    steps.push({ description: "Create .gitignore", commands: ["# write a new .gitignore: generic entries, .env and OS/editor files"] });
+  } else if (answers.appendEnv) {
+    steps.push({ description: "Add .env to .gitignore", commands: ["# append .env to .gitignore"] });
+  }
+  if (answers.commitMessage !== null) {
+    steps.push({
+      description: "Check again for files over 100 MB, then stage everything and commit",
+      commands: ["git ls-files -z -co --exclude-standard", "git add -A", `git commit -m '${answers.commitMessage}'`],
+    });
+  }
+  const branch = facts.branch ?? "main";
+  const push = { description: `Push ${branch} to origin`, commands: [`git push -u origin ${branch}`] };
+  if (facts.origin) {
+    if (answers.push) steps.push(push);
+  } else if (answers.link) {
+    steps.push({ description: `Link ${answers.link}.git as origin`, commands: [`git remote add origin ${answers.link}.git`] });
+    if (answers.push) steps.push(push);
+  } else {
+    const vis = answers.private ? "private" : "public";
+    steps.push({
+      description: `Create the ${vis} GitHub repository ${answers.name}, set it as origin and push`,
+      commands: [`gh repo create --${vis} --source=. --remote=origin --push -- ${answers.name}`],
+    });
+  }
+  return steps;
+}
 
 /** What the fake's GitHub check says of `owner/name`. */
 export function fakeGithubCheck(owner: string | null, name: string, githubRepos: string[] = []): GithubCheck {
@@ -196,6 +233,7 @@ export function backend({
   launch,
   setup = {},
   githubRepos = [],
+  setupRun = {},
 }: Backend = {}) {
   launchPath = launch ?? null;
   const state = { repos, scanRoots, excluded, found, changes, unfinished, sort, branches };
@@ -330,6 +368,28 @@ export function backend({
         const found = setup[path];
         if (!found) throw { kind: "notAFolder", message: `${path} is not a folder` };
         return found;
+      }
+      case "setup_plan": {
+        const { facts, answers } = args as unknown as { facts: FolderFacts; answers: SetupAnswers };
+        return fakeSetupPlan(facts, answers);
+      }
+      case "run_setup": {
+        const { facts, answers } = args as unknown as { facts: FolderFacts; answers: SetupAnswers };
+        const lines = fakeSetupPlan(facts, answers).flatMap((step) => step.commands);
+        const failAt = setupRun.failAt ?? lines.length;
+        const runs = lines.slice(0, failAt + 1).map((command, i) => ({
+          command,
+          ok: i !== failAt,
+          output: i === failAt ? "fatal: it went wrong" : "",
+          explanation: null,
+        }));
+        const ok = failAt >= lines.length;
+        let repo = null;
+        if (ok) {
+          repo = { path, name: path.split("\\").pop()! };
+          if (!state.repos.some((r) => r.path === path)) state.repos.push(repo);
+        }
+        return { runs, ok, url: ok ? (setupRun.url ?? null) : null, repo, listError: null };
       }
       case "setup_github_check": {
         const { owner, name } = args as unknown as { owner: string | null; name: string };

@@ -17,7 +17,7 @@ use crate::pr_flow::{self, PrAction, PrInfo};
 use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, RepoSort, Settings, StateError};
 use crate::repo_status::{RepoStatus, StatusError, read_status};
 use crate::scan::{find_repos, find_repos_under, is_repo_root};
-use crate::setup::{self, GithubCheck, SetupChecks};
+use crate::setup::{self, FolderFacts, GithubCheck, PlannedStep, SetupAnswers, SetupChecks, SetupRun};
 
 pub type AppRepoList = Mutex<RepoList>;
 type ListState<'a> = tauri::State<'a, AppRepoList>;
@@ -189,6 +189,11 @@ impl Drop for Busy<'_> {
     }
 }
 
+/// Now, in milliseconds since the Unix epoch.
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 /// Claims `path` for an Action and, for a user-triggered one, updates its Last
 /// Used. A Missing Repo is refused later, before it can count as used.
 fn start_action<'a>(
@@ -199,8 +204,7 @@ fn start_action<'a>(
 ) -> Result<Busy<'a>, UiError> {
     let claim = Busy::claim(busy, path)?;
     if user_triggered && is_repo_root(Path::new(path)) {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-        lock(list).touch(path, now)?;
+        lock(list).touch(path, now_ms())?;
     }
     Ok(claim)
 }
@@ -365,6 +369,67 @@ pub async fn setup_checks(path: String) -> Result<SetupChecks, UiError> {
 #[tauri::command]
 pub async fn setup_github_check(path: String, owner: Option<String>, name: String) -> Result<GithubCheck, UiError> {
     blocking(move || setup::check_github(Path::new(&path), owner.as_deref(), &name)).await
+}
+
+fn setup_plan_of(facts: &FolderFacts, answers: &SetupAnswers) -> Result<Vec<setup::SetupStep>, UiError> {
+    setup::plan(facts, answers).map_err(|message| UiError { kind: "invalid", message })
+}
+
+/// The Setup plan for a folder, from what its checks found and the user's
+/// answers, for the user to confirm: each step and its Command Preview.
+#[tauri::command]
+pub fn setup_plan(facts: FolderFacts, answers: SetupAnswers) -> Result<Vec<PlannedStep>, UiError> {
+    Ok(setup::describe(&setup_plan_of(&facts, &answers)?))
+}
+
+/// What Setup did, and the Repo it made, once it is on the Repo List.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupDone {
+    #[serde(flatten)]
+    run: SetupRun,
+    repo: Option<Repo>,
+    /// Why the Repo couldn't join the Repo List, though Setup succeeded.
+    list_error: Option<String>,
+}
+
+/// Runs the Setup plan on a worker thread, stopping at the first failure
+/// with nothing undone. On success the folder joins the Repo List, Last Used now.
+#[tauri::command]
+pub async fn run_setup(
+    path: String,
+    facts: FolderFacts,
+    answers: SetupAnswers,
+    list: ListState<'_>,
+    busy: tauri::State<'_, BusyRepos>,
+) -> Result<SetupDone, UiError> {
+    let steps = setup_plan_of(&facts, &answers)?;
+    if !Path::new(&path).is_dir() {
+        return Err(UiError { kind: "notAFolder", message: format!("{path} is not a folder") });
+    }
+    let _busy = Busy::claim(&busy, &path)?;
+    let folder = path.clone();
+    // Re-read under the claim: what was confirmed must still be what runs.
+    let run = blocking(move || {
+        let folder = Path::new(&folder);
+        setup::recheck(folder, &facts).map(|()| setup::run_plan(folder, &steps))
+    })
+    .await?
+    .map_err(|message| UiError { kind: "changed", message })?;
+    let (mut repo, mut list_error) = (None, None);
+    if run.ok {
+        let mut list = lock(&list);
+        match list.add(Path::new(&path)) {
+            Ok(added) => {
+                if let Err(e) = list.touch(&added.path, now_ms()) {
+                    list_error = Some(e.to_string());
+                }
+                repo = Some(added);
+            }
+            Err(e) => list_error = Some(e.to_string()),
+        }
+    }
+    Ok(SetupDone { run, repo, list_error })
 }
 
 /// The path the app was launched with, once: a later call returns `None`
