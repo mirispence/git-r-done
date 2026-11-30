@@ -43,6 +43,44 @@ export type Running = {
   commands: string[];
 };
 
+/** Where an Action is started from, so that panel's island can show it running. */
+export type ActionPanelId = "actions" | "changes" | "branches" | "history" | "pr" | "setup";
+
+const ACTION_INFO: Record<Running["kind"], { name: string; panel: ActionPanelId }> = {
+  fetch: { name: "Fetch", panel: "actions" },
+  pull: { name: "Pull", panel: "actions" },
+  push: { name: "Push", panel: "actions" },
+  stage: { name: "Stage", panel: "changes" },
+  unstage: { name: "Unstage", panel: "changes" },
+  commit: { name: "Commit", panel: "changes" },
+  finish: { name: "Commit", panel: "changes" },
+  abort: { name: "Abort", panel: "changes" },
+  skip: { name: "Skip", panel: "changes" },
+  create: { name: "Create branch", panel: "branches" },
+  switch: { name: "Switch branch", panel: "branches" },
+  delete: { name: "Delete branch", panel: "branches" },
+  log: { name: "Show log", panel: "history" },
+  stash: { name: "Stash", panel: "history" },
+  stashPop: { name: "Stash pop", panel: "history" },
+  startTaskBranch: { name: "Start Task Branch", panel: "pr" },
+  openPr: { name: "Open PR", panel: "pr" },
+  backToMain: { name: "Back to main", panel: "pr" },
+  setup: { name: "Setup", panel: "setup" },
+};
+
+/** An Action's name, as the user knows it. */
+export function actionName(kind: Running["kind"]): string {
+  return ACTION_INFO[kind].name;
+}
+
+/** The panel an Action is started from. */
+export function actionPanel(kind: Running["kind"]): ActionPanelId {
+  return ACTION_INFO[kind].panel;
+}
+
+/** How far a Fetch all has got: Repos whose fetch has ended, of those it queued. */
+export type FetchAllProgress = { done: number; total: number };
+
 /** How many Repos "Fetch all" fetches at once. */
 const FETCH_ALL_LIMIT = 4;
 
@@ -56,8 +94,8 @@ export function useActions(onDone: (path: string) => void) {
   const [commands, setCommands] = useState<Record<Action, string> | null>(null);
   const [busy, setBusy] = useState<Record<string, Running>>({});
   const [log, setLog] = useState<LogEntry[]>([]);
-  const [fetchingAll, setFetchingAll] = useState(false);
-  /** Mirrors `fetchingAll` synchronously, so batches never overlap. */
+  const [fetchAllProgress, setFetchAllProgress] = useState<FetchAllProgress | null>(null);
+  /** Mirrors whether a Fetch all is running, synchronously, so batches never overlap. */
   const fetchAllRunning = useRef(false);
   /** Mirrors `busy` synchronously, so two quick clicks can't both start. */
   const running = useRef(new Set<string>());
@@ -253,16 +291,19 @@ export function useActions(onDone: (path: string) => void) {
     async (repos: Repo[]) => {
       if (fetchAllRunning.current) return;
       fetchAllRunning.current = true;
-      setFetchingAll(true);
       const queue = repos.filter((r) => !running.current.has(r.path));
+      setFetchAllProgress({ done: 0, total: queue.length });
       const worker = async () => {
-        for (let repo = queue.shift(); repo; repo = queue.shift()) await run(repo, "fetch", false);
+        for (let repo = queue.shift(); repo; repo = queue.shift()) {
+          await run(repo, "fetch", false);
+          setFetchAllProgress((p) => p && { ...p, done: p.done + 1 });
+        }
       };
       try {
         await Promise.all(Array.from({ length: FETCH_ALL_LIMIT }, worker));
       } finally {
         fetchAllRunning.current = false;
-        setFetchingAll(false);
+        setFetchAllProgress(null);
       }
     },
     [run],
@@ -282,6 +323,7 @@ export function useActions(onDone: (path: string) => void) {
     runSetup,
     record,
     fetchAll,
-    fetchingAll,
+    fetchingAll: fetchAllProgress !== null,
+    fetchAllProgress,
   };
 }

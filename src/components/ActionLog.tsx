@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
+import { Spinner } from "@/components/ui/busy";
 import { Island } from "@/components/ui/island";
 import type { LogEntry } from "@/lib/useActions";
 import { cn } from "@/lib/utils";
@@ -9,6 +10,7 @@ import { cn } from "@/lib/utils";
 export function ActionLog({ entries }: { entries: LogEntry[] }) {
   const [open, setOpen] = useState(false);
   const failures = entries.filter((e) => e.state === "failed").length;
+  const running = entries.some((e) => e.state === "running");
   const seenFailures = useRef(0);
   const end = useRef<HTMLDivElement>(null);
 
@@ -35,6 +37,12 @@ export function ActionLog({ entries }: { entries: LogEntry[] }) {
           <ChevronRight className="size-4 text-muted-foreground" />
         )}
         Log{entries.length > 0 && ` (${entries.length})`}
+        {running && (
+          <span data-slot="log-running" className="ml-auto flex items-center gap-1 text-xs font-normal text-muted-foreground">
+            <Spinner className="size-3.5" />
+            running
+          </span>
+        )}
       </button>
       {open && (
         <div role="log" aria-label="Action log" className="max-h-56 divide-y divide-border/60 overflow-y-auto px-2 pb-1.5 font-mono text-xs">

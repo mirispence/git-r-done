@@ -1,21 +1,32 @@
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 
+import { ProgressBar } from "@/components/ui/busy";
 import { cn } from "@/lib/utils";
 
 /**
  * A rounded card sitting on the window's canvas, one per section of the
  * window. Renders a <section> (a region when given an aria-label), or with
- * `asChild` its one child, such as an <aside>.
+ * `asChild` its one child, such as an <aside>. `running` shows a progress bar
+ * along its top edge, for an Action started from it that is under way.
  */
-function Island({ className, asChild = false, ...props }: React.ComponentProps<"section"> & { asChild?: boolean }) {
+function Island({
+  className,
+  asChild = false,
+  running = false,
+  children,
+  ...props
+}: React.ComponentProps<"section"> & { asChild?: boolean; running?: boolean }) {
   const Comp = asChild ? Slot : "section";
   return (
-    <Comp
-      data-slot="island"
-      className={cn("rounded-island bg-card p-3 text-card-foreground", className)}
-      {...props}
-    />
+    <Comp data-slot="island" className={cn("relative rounded-island bg-card p-3 text-card-foreground", className)} {...props}>
+      {asChild ? children : (
+        <>
+          {running && <ProgressBar />}
+          {children}
+        </>
+      )}
+    </Comp>
   );
 }
 

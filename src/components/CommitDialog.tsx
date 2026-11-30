@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { ArrowUpFromLine, GitCommitHorizontal, GitPullRequestArrow, OctagonX, SkipForward } from "lucide-react";
 
 import { ChangeBadge } from "@/components/ChangesPanel";
+import { ProgressBar, RunningIcon, Spinner } from "@/components/ui/busy";
 import { Button } from "@/components/ui/button";
 import { mergeName, type ChangedFile, type FileAction, type UnfinishedMerge } from "@/lib/api";
 import { pathsOf, renamedFrom } from "@/lib/useChanges";
@@ -66,6 +67,13 @@ export function CommitDialog(props: Props) {
   const [message, setMessage] = useState(unfinished?.message ?? "");
   /** Which way out of the Unfinished Merge awaits the user's yes. */
   const [confirming, setConfirming] = useState<"abort" | "skip" | null>(null);
+  /** The commit button last clicked, which shows a spinner while the Repo is busy. */
+  const [clicked, setClicked] = useState<"none" | "push" | "pr" | null>(null);
+  const submit = (then: "none" | "push" | "pr") => {
+    if (!commit) return;
+    setClicked(then);
+    onSubmit(commit, then);
+  };
   const messageId = useId();
 
   const isTicked = (file: ChangedFile) => unfinished !== null || tickedAtFirst(file) !== flipped.has(file.path);
@@ -141,8 +149,9 @@ export function CommitDialog(props: Props) {
         role="dialog"
         aria-modal="true"
         aria-label="Commit"
-        className="flex max-h-full w-full max-w-xl flex-col gap-3 rounded-island bg-card p-4 text-sm text-foreground shadow-lg ring-1 ring-border"
+        className="relative flex max-h-full w-full max-w-xl flex-col gap-3 rounded-island bg-card p-4 text-sm text-foreground shadow-lg ring-1 ring-border"
       >
+        {busy && <ProgressBar />}
         <h2 className="font-semibold">Commit to {repoName}</h2>
         {unfinished && (
           <p className="rounded-lg bg-muted px-2 py-1.5 text-xs">
@@ -208,6 +217,7 @@ export function CommitDialog(props: Props) {
               No
             </Button>
             <Button variant="destructive" disabled={busy} onClick={() => onAbort(abort)} {...abortPreview}>
+              {busy && <Spinner />}
               Yes, abort
             </Button>
           </div>
@@ -221,6 +231,7 @@ export function CommitDialog(props: Props) {
               No
             </Button>
             <Button disabled={busy} onClick={() => onSkip(skip)} {...skipPreview}>
+              {busy && <Spinner />}
               Yes, skip
             </Button>
           </div>
@@ -252,22 +263,28 @@ export function CommitDialog(props: Props) {
             <Button variant="ghost" onClick={onCancel}>
               Cancel
             </Button>
-            <Button variant="outline" disabled={!commit || busy} onClick={() => commit && onSubmit(commit, "none")}>
-              <GitCommitHorizontal />
+            <Button variant="outline" disabled={!commit || busy} onClick={() => submit("none")}>
+              <RunningIcon running={busy && clicked === "none"}>
+                <GitCommitHorizontal />
+              </RunningIcon>
               Commit
             </Button>
             <Button
               variant={canOpenPr ? "outline" : "default"}
               disabled={!commit || busy}
-              onClick={() => commit && onSubmit(commit, "push")}
+              onClick={() => submit("push")}
               {...pushPreview}
             >
-              <ArrowUpFromLine />
+              <RunningIcon running={busy && clicked === "push"}>
+                <ArrowUpFromLine />
+              </RunningIcon>
               Commit &amp; Push
             </Button>
             {canOpenPr && (
-              <Button disabled={!commit || busy} onClick={() => commit && onSubmit(commit, "pr")}>
-                <GitPullRequestArrow />
+              <Button disabled={!commit || busy} onClick={() => submit("pr")}>
+                <RunningIcon running={busy && clicked === "pr"}>
+                  <GitPullRequestArrow />
+                </RunningIcon>
                 Commit, Push &amp; Open PR…
               </Button>
             )}

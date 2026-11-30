@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, CloudDownload } from "lucide-react";
 
+import { RunningIcon } from "@/components/ui/busy";
 import { Button } from "@/components/ui/button";
 import type { Action } from "@/lib/api";
 import { shortcutProps, withShortcut } from "@/lib/shortcuts";
@@ -67,7 +68,7 @@ export function ActionPanel(props: Props) {
             title={withShortcut(label, action)}
             {...shortcutProps(action)}
           >
-            {icon}
+            <RunningIcon running={running === action}>{icon}</RunningIcon>
             {running === action ? busyLabel : label}
           </Button>
         ))}

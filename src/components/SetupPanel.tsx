@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CircleCheck, CircleX, Info, ListChecks, Play, RefreshCw, TriangleAlert } from "lucide-react";
 
+import { Spinner } from "@/components/ui/busy";
 import { Button } from "@/components/ui/button";
 import { Island } from "@/components/ui/island";
 import {
@@ -207,7 +208,7 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
   }
 
   return (
-    <Island aria-label="Setup" className="flex w-full flex-col gap-4 self-start p-4 text-sm">
+    <Island aria-label="Setup" running={stage.kind === "running"} className="flex w-full flex-col gap-4 self-start p-4 text-sm">
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-1">
           <h1 className="text-sm font-semibold text-foreground">Set Up Folder</h1>
@@ -404,7 +405,12 @@ function PlanView({ folder, stage, onRun, onBack }: PlanViewProps) {
           </Button>
         </div>
       )}
-      {stage.kind === "running" && <p>Running…</p>}
+      {stage.kind === "running" && (
+        <p className="flex items-center gap-1.5">
+          <Spinner className="size-4" />
+          Running…
+        </p>
+      )}
       {done && !done.ok && (
         <p role="alert" className="rounded-lg bg-status-error/10 px-2 py-1.5 text-status-error">
           Setup stopped at a step that failed. The folder was left as it is, with nothing undone: see the log.
