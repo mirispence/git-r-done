@@ -207,7 +207,7 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
   }
 
   return (
-    <Island aria-label="Setup" className="flex w-full max-w-2xl flex-col gap-4 self-start p-4 text-sm">
+    <Island aria-label="Setup" className="flex w-full flex-col gap-4 self-start p-4 text-sm">
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-1">
           <h1 className="text-sm font-semibold text-foreground">Set Up Folder</h1>

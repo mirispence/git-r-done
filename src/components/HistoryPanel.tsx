@@ -51,7 +51,7 @@ export function HistoryPanel({ dirty, busy, disabled, onPreview, onRun }: Props)
   }
 
   return (
-    <Island aria-label="History" className="flex w-full max-w-xl flex-col gap-2 text-sm text-foreground">
+    <Island aria-label="History" className="flex w-full flex-col gap-2 text-sm text-foreground">
       <PanelHeader title="History">
         <Button variant="outline" size="sm" disabled={off} onClick={() => start(log)} {...preview(log)}>
           <History />

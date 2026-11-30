@@ -44,7 +44,7 @@ type Props = {
 export function ChangesPanel({ files, unfinished, error, disabled, onPreview, onRun, onCommit }: Props) {
   if (error) {
     return (
-      <Island aria-label="Changes" className="flex w-full max-w-xl flex-col gap-2">
+      <Island aria-label="Changes" className="flex w-full flex-col gap-2">
         <PanelHeader title="Changes" />
         <p className="text-sm text-status-error">Couldn't list changed files: {error}</p>
       </Island>
@@ -80,7 +80,7 @@ export function ChangesPanel({ files, unfinished, error, disabled, onPreview, on
   };
 
   return (
-    <Island aria-label="Changes" className="flex w-full max-w-xl flex-col gap-2">
+    <Island aria-label="Changes" className="flex w-full flex-col gap-2">
       <PanelHeader title={<>Changes{files.length > 0 && ` (${files.length})`}</>}>
         <Button
           size="sm"

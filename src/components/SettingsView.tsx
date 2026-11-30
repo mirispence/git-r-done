@@ -18,7 +18,7 @@ type Props = {
 /** The theme, Scan Roots and Excluded Repos (with remove and un-exclude), and the keyboard shortcuts. */
 export function SettingsView({ settings, theme, onTheme, onRemoveScanRoot, onUnexclude }: Props) {
   return (
-    <Island aria-label="Settings" className="flex w-full max-w-xl flex-col gap-6 self-start p-4 text-sm">
+    <Island aria-label="Settings" className="flex w-full flex-col gap-6 self-start p-4 text-sm">
       <PanelHeader as="h1" title="Settings" className="-mb-2" />
       <ThemeSwitch theme={theme} onTheme={onTheme} />
       <PathList

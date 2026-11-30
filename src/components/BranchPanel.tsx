@@ -105,7 +105,7 @@ export function BranchPanel(props: Props) {
   const switchTo = (stash: boolean): BranchAction | null => (target ? { kind: "switch", name: target, stash } : null);
 
   return (
-    <Island aria-label="Branches" className="flex w-full max-w-xl flex-col gap-2 text-sm text-foreground">
+    <Island aria-label="Branches" className="flex w-full flex-col gap-2 text-sm text-foreground">
       <PanelHeader title="Branches" />
       <p className="text-xs text-muted-foreground">
         {head ? (

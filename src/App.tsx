@@ -493,9 +493,9 @@ export default function App() {
             // Behind the Commit dialog nothing can be focused or clicked, so no hidden Action runs meanwhile.
             inert={commitShown}
             className={cn(
-              "flex flex-1 flex-col items-center gap-2 overflow-y-auto text-muted-foreground",
+              "flex flex-1 flex-col gap-2 overflow-y-auto text-muted-foreground",
               // Settings and a Repo's changes can outgrow the window; centring would push their top out of scroll reach.
-              showSettings || setup || current ? "justify-start" : "justify-center",
+              showSettings || setup || current ? "justify-start" : "items-center justify-center",
             )}
           >
             {showSettings ? (
@@ -520,7 +520,7 @@ export default function App() {
               />
             ) : current ? (
               <>
-                <Island className="flex w-full max-w-xl flex-col items-center gap-1 py-4">
+                <Island className="flex w-full flex-col items-center gap-1 py-4">
                   <GitBranch className="size-6" />
                   <p className="font-semibold text-foreground">{current.name}</p>
                   <p className="font-mono text-xs">{current.path}</p>

@@ -121,7 +121,7 @@ export function PrPanel(props: Props) {
     "h-8 min-w-0 rounded-md border bg-background px-2 font-mono text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
   return (
-    <Island aria-label="Pull Requests" className="flex w-full max-w-xl flex-col gap-2 text-sm text-foreground">
+    <Island aria-label="Pull Requests" className="flex w-full flex-col gap-2 text-sm text-foreground">
       <PanelHeader title="Pull requests">
         {mainBranch && (
           <span className="text-xs text-muted-foreground">
