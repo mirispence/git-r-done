@@ -43,4 +43,4 @@ jobs:
           releaseName: git-r-done ${{ github.ref_name }}
           releaseBody: See the commits since the last release.
           releaseDraft: true
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}

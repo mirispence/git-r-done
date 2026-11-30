@@ -32,6 +32,12 @@ describe("version script", () => {
     expect(isVersion("1.2.3-beta.1")).toBe(true);
     expect(isVersion("v1.2.3")).toBe(false);
     expect(isVersion("1.2")).toBe(false);
+    expect(isVersion("0.10.0")).toBe(true);
+    expect(isVersion("1.2.3-rc.0")).toBe(true);
+    expect(isVersion("01.2.3")).toBe(false);
+    expect(isVersion("1.2.3-beta..1")).toBe(false);
+    expect(isVersion("1.2.3-01")).toBe(false);
+    expect(isVersion("1.2.3-")).toBe(false);
   });
 
   it("sets package.json and both package-lock.json versions", () => {
