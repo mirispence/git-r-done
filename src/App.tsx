@@ -21,6 +21,7 @@ import { ChangesPanel } from "@/components/ChangesPanel";
 import { CommitDialog, type AfterCommit } from "@/components/CommitDialog";
 import { HistoryPanel } from "@/components/HistoryPanel";
 import { PrPanel, type PrDraft } from "@/components/PrPanel";
+import { RunningIcon } from "@/components/ui/busy";
 import { Button } from "@/components/ui/button";
 import { Island, PanelHeader } from "@/components/ui/island";
 import { RepoList, RepoListControls } from "@/components/RepoList";
@@ -55,7 +56,7 @@ import {
   type RepoSort,
   type Settings,
 } from "@/lib/api";
-import { useActions } from "@/lib/useActions";
+import { actionPanel, useActions, type ActionPanelId } from "@/lib/useActions";
 import { useBranches } from "@/lib/useBranches";
 import { usePrInfo } from "@/lib/usePrInfo";
 import { useChanges, useCommandLines, useFileActionCommands } from "@/lib/useChanges";
@@ -372,6 +373,8 @@ export default function App() {
 
   const current = repos.find((r) => r.path === selected);
   const running = current && actions.busy[current.path];
+  /** Whether the selected Repo's running Action was started from `panel`. */
+  const runningIn = (panel: ActionPanelId) => !!running && actionPanel(running.kind) === panel;
   const currentMissing = !!current && isMissing(statuses[current.path]);
   const changes = useChanges(current && !currentMissing ? current.path : null, current && statuses[current.path]);
   const branches = useBranches(current && !currentMissing ? current.path : null, current && statuses[current.path]);
@@ -422,7 +425,9 @@ export default function App() {
                 onClick={onFetchAll}
                 disabled={!actions.ready || actions.fetchingAll}
               >
-                <CloudDownload />
+                <RunningIcon running={actions.fetchingAll}>
+                  <CloudDownload />
+                </RunningIcon>
               </IconButton>
               <IconButton label="Refresh status" onClick={refresh} shortcut="refresh">
                 <RefreshCw />
@@ -444,6 +449,11 @@ export default function App() {
               </IconButton>
             </span>
           </PanelHeader>
+          {actions.fetchAllProgress && (
+            <p role="status" className="-mt-1 flex items-center gap-1.5 px-3.5 pb-1 text-xs text-muted-foreground">
+              Fetching {actions.fetchAllProgress.done} / {actions.fetchAllProgress.total}
+            </p>
+          )}
           <div className="flex flex-wrap gap-1 px-1.5 pb-2">
             <Button variant="ghost" size="sm" onClick={onAddRepo}>
               <FolderPlus />
@@ -484,7 +494,7 @@ export default function App() {
           {repos.length > 0 && shown.length === 0 && (
             <p className="px-3 text-xs text-muted-foreground">No Repo names match “{filter.trim()}”.</p>
           )}
-          <RepoList repos={shown} statuses={statuses} selected={selected} onSelect={select} />
+          <RepoList repos={shown} statuses={statuses} selected={selected} busy={actions.busy} onSelect={select} />
         </aside>
       </Island>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -520,7 +530,7 @@ export default function App() {
               />
             ) : current ? (
               <>
-                <Island className="flex w-full flex-col items-center gap-1 py-4">
+                <Island running={runningIn("actions")} className="flex w-full flex-col items-center gap-1 py-4">
                   <GitBranch className="size-6" />
                   <p className="font-semibold text-foreground">{current.name}</p>
                   <p className="font-mono text-xs">{current.path}</p>
@@ -555,7 +565,7 @@ export default function App() {
                     branches={branches.branches}
                     error={branches.error}
                     dirty={!!currentStatus?.dirty}
-                    busy={!!running}
+                    running={running?.kind}
                     disabled={!actions.ready}
                     prompt={branchPrompt}
                     onPrompt={askBranch}
@@ -573,7 +583,7 @@ export default function App() {
                     // Each Repo starts with no commits listed, so one Repo's log never shows for another.
                     key={`history|${current.path}`}
                     dirty={!!currentStatus?.dirty}
-                    busy={!!running}
+                    running={running?.kind}
                     disabled={!actions.ready}
                     onPreview={setHoveredHistory}
                     onRun={(action) => {
@@ -592,7 +602,7 @@ export default function App() {
                     known={pr.info !== null}
                     dirty={!!currentStatus?.dirty}
                     head={currentStatus?.head.kind === "branch" ? currentStatus.head.name : null}
-                    busy={!!running}
+                    running={running?.kind}
                     disabled={!actions.ready}
                     draft={prDraft}
                     onDraft={(draft) => {
@@ -613,6 +623,7 @@ export default function App() {
                     unfinished={changes.unfinished}
                     error={changes.error}
                     disabled={!actions.ready || !!running}
+                    running={runningIn("changes")}
                     onPreview={setHoveredFile}
                     onRun={(action) => {
                       markUsed(current);

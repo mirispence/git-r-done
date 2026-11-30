@@ -35,13 +35,15 @@ type Props = {
   error: string | null;
   /** Whether file Actions are unavailable (the Repo is busy, Missing, or Actions haven't loaded). */
   disabled: boolean;
+  /** Whether a file Action (stage, unstage, commit) started here is running. */
+  running?: boolean;
   onPreview: (action: FileAction | null) => void;
   onRun: (action: FileAction) => void;
   onCommit: () => void;
 };
 
 /** A Repo's changed files, each with Stage and/or Unstage, and the button that opens the Commit dialog. */
-export function ChangesPanel({ files, unfinished, error, disabled, onPreview, onRun, onCommit }: Props) {
+export function ChangesPanel({ files, unfinished, error, disabled, running = false, onPreview, onRun, onCommit }: Props) {
   if (error) {
     return (
       <Island aria-label="Changes" className="flex w-full flex-col gap-2">
@@ -80,7 +82,7 @@ export function ChangesPanel({ files, unfinished, error, disabled, onPreview, on
   };
 
   return (
-    <Island aria-label="Changes" className="flex w-full flex-col gap-2">
+    <Island aria-label="Changes" running={running} className="flex w-full flex-col gap-2">
       <PanelHeader title={<>Changes{files.length > 0 && ` (${files.length})`}</>}>
         <Button
           size="sm"

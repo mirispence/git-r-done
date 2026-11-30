@@ -1,16 +1,18 @@
 import { useState } from "react";
 import { ArchiveRestore, Archive, History } from "lucide-react";
 
+import { RunningIcon } from "@/components/ui/busy";
 import { Button } from "@/components/ui/button";
 import { Island, PanelHeader } from "@/components/ui/island";
 import type { ActionRun, HistoryAction } from "@/lib/api";
 import { LOG_COUNT, parseLog, type LogCommit } from "@/lib/history";
+import type { Running } from "@/lib/useActions";
 
 type Props = {
   /** Whether the Repo has uncommitted changes; with none there is nothing to stash. */
   dirty: boolean;
-  /** Whether the Repo is running an Action; History Actions wait meanwhile. */
-  busy: boolean;
+  /** The Action the Repo is running, if any; History Actions wait meanwhile. */
+  running: Running["kind"] | undefined;
   disabled: boolean;
   /** The History Action under the pointer or focus, for the Command Preview; null when none. */
   onPreview: (action: HistoryAction | null) => void;
@@ -24,12 +26,12 @@ type Props = {
  * commits are never shown for another. A failure's explanation (a stash pop
  * that conflicted, say) shows here as well as in the Action Log.
  */
-export function HistoryPanel({ dirty, busy, disabled, onPreview, onRun }: Props) {
+export function HistoryPanel({ dirty, running, disabled, onPreview, onRun }: Props) {
   /** The commits the last Log listed; null until one has run. */
   const [commits, setCommits] = useState<LogCommit[] | null>(null);
   /** Why the last History Action failed, if it did and the reason is known. */
   const [problem, setProblem] = useState<string | null>(null);
-  const off = disabled || busy;
+  const off = disabled || !!running;
   const log: HistoryAction = { kind: "log", count: LOG_COUNT };
 
   /** Handlers reporting `action` to the Command Preview while under the pointer or focus. */
@@ -51,10 +53,12 @@ export function HistoryPanel({ dirty, busy, disabled, onPreview, onRun }: Props)
   }
 
   return (
-    <Island aria-label="History" className="flex w-full flex-col gap-2 text-sm text-foreground">
+    <Island aria-label="History" running={running === "log" || running === "stash" || running === "stashPop"} className="flex w-full flex-col gap-2 text-sm text-foreground">
       <PanelHeader title="History">
         <Button variant="outline" size="sm" disabled={off} onClick={() => start(log)} {...preview(log)}>
-          <History />
+          <RunningIcon running={running === "log"}>
+            <History />
+          </RunningIcon>
           Show log
         </Button>
         <Button
@@ -65,7 +69,9 @@ export function HistoryPanel({ dirty, busy, disabled, onPreview, onRun }: Props)
           onClick={() => start({ kind: "stash" })}
           {...preview({ kind: "stash" })}
         >
-          <Archive />
+          <RunningIcon running={running === "stash"}>
+            <Archive />
+          </RunningIcon>
           Stash
         </Button>
         <Button
@@ -75,7 +81,9 @@ export function HistoryPanel({ dirty, busy, disabled, onPreview, onRun }: Props)
           onClick={() => start({ kind: "stashPop" })}
           {...preview({ kind: "stashPop" })}
         >
-          <ArchiveRestore />
+          <RunningIcon running={running === "stashPop"}>
+            <ArchiveRestore />
+          </RunningIcon>
           Stash pop
         </Button>
       </PanelHeader>

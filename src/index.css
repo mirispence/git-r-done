@@ -147,6 +147,17 @@
   --color-status-behind: var(--status-behind);
   --color-status-conflict: var(--status-conflict);
   --color-status-error: var(--status-error);
+
+  /* An indeterminate progress bar's fill, sliding across its track. */
+  --animate-indeterminate: indeterminate 1.4s ease-in-out infinite;
+  @keyframes indeterminate {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(250%);
+    }
+  }
 }
 
 @layer base {

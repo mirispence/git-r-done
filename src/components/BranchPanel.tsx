@@ -1,9 +1,11 @@
 import { useEffect, useId, useState } from "react";
 import { GitBranchPlus, Trash2, ArrowRightLeft } from "lucide-react";
 
+import { RunningIcon, Spinner } from "@/components/ui/busy";
 import { Button } from "@/components/ui/button";
 import { Island, PanelHeader } from "@/components/ui/island";
 import type { BranchAction } from "@/lib/api";
+import type { Running } from "@/lib/useActions";
 import { shortcutProps, withShortcut } from "@/lib/shortcuts";
 import { isEditable } from "@/lib/utils";
 
@@ -20,7 +22,8 @@ type Props = {
   /** Whether the Repo has uncommitted changes, so a switch asks what to do with them. */
   dirty: boolean;
   /** Whether the Repo is running an Action; Branch Actions wait meanwhile. */
-  busy: boolean;
+  /** The Action the Repo is running, if any; Branch Actions wait meanwhile. */
+  running: Running["kind"] | undefined;
   disabled: boolean;
   prompt: BranchPrompt | null;
   onPrompt: (prompt: BranchPrompt | null) => void;
@@ -36,13 +39,14 @@ type Props = {
  * or cancel; a delete asks y/n and never forces.
  */
 export function BranchPanel(props: Props) {
-  const { repoName, head, branches, error, dirty, busy, disabled, prompt, onPrompt, onPreview, onRun } = props;
+  const { repoName, head, branches, error, dirty, running, disabled, prompt, onPrompt, onPreview, onRun } = props;
   const others = (branches ?? []).filter((b) => b !== head);
   const [picked, setPicked] = useState<string | null>(null);
   const target = picked !== null && others.includes(picked) ? picked : (others[0] ?? null);
   const [newName, setNewName] = useState("");
   const name = newName.trim();
   const pickId = useId();
+  const busy = !!running;
   const off = disabled || busy || prompt !== null;
 
   /** Handlers reporting `action` to the Command Preview while under the pointer or focus. */
@@ -105,7 +109,7 @@ export function BranchPanel(props: Props) {
   const switchTo = (stash: boolean): BranchAction | null => (target ? { kind: "switch", name: target, stash } : null);
 
   return (
-    <Island aria-label="Branches" className="flex w-full flex-col gap-2 text-sm text-foreground">
+    <Island aria-label="Branches" running={running === "create" || running === "switch" || running === "delete"} className="flex w-full flex-col gap-2 text-sm text-foreground">
       <PanelHeader title="Branches" />
       <p className="text-xs text-muted-foreground">
         {head ? (
@@ -144,7 +148,9 @@ export function BranchPanel(props: Props) {
           onClick={onSwitch}
           {...preview(switchTo(false))}
         >
-          <ArrowRightLeft />
+          <RunningIcon running={running === "switch"}>
+            <ArrowRightLeft />
+          </RunningIcon>
           Switch
         </Button>
         <Button
@@ -158,7 +164,9 @@ export function BranchPanel(props: Props) {
           }}
           {...preview(target ? { kind: "delete", name: target } : null)}
         >
-          <Trash2 />
+          <RunningIcon running={running === "delete"}>
+            <Trash2 />
+          </RunningIcon>
           Delete…
         </Button>
       </div>
@@ -172,7 +180,9 @@ export function BranchPanel(props: Props) {
           className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 font-mono text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
         />
         <Button type="submit" variant="outline" size="sm" disabled={off || !name} {...preview(name ? { kind: "create", name } : null)}>
-          <GitBranchPlus />
+          <RunningIcon running={running === "create"}>
+            <GitBranchPlus />
+          </RunningIcon>
           Create
         </Button>
       </form>
@@ -193,6 +203,7 @@ export function BranchPanel(props: Props) {
             onClick={() => start({ kind: "switch", name: prompt.name, stash: true })}
             {...preview({ kind: "switch", name: prompt.name, stash: true })}
           >
+            {running === "switch" && <Spinner />}
             Stash and switch
           </Button>
           <Button
@@ -226,6 +237,7 @@ export function BranchPanel(props: Props) {
             Delete branch <strong className="font-mono">{prompt.name}</strong>? Only a merged branch is deleted.
           </span>
           <Button size="sm" autoFocus disabled={busy} onClick={() => answerDelete(true)}>
+            {running === "delete" && <Spinner />}
             Yes (y)
           </Button>
           <Button size="sm" variant="outline" onClick={() => answerDelete(false)}>

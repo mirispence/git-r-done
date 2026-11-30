@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { GitBranchPlus, GitPullRequestArrow, Undo2 } from "lucide-react";
 
+import { RunningIcon, Spinner } from "@/components/ui/busy";
 import { Button } from "@/components/ui/button";
 import { Island, PanelHeader } from "@/components/ui/island";
 import { prLink, type ActionRun, type PrAction } from "@/lib/api";
+import type { Running } from "@/lib/useActions";
 
 /** Stands in for the link when gh opened the PR but printed none. */
 const NO_LINK = "";
@@ -24,8 +26,8 @@ type Props = {
   head: string | null;
   /** Whether the Repo has uncommitted changes, so a branch switch asks first. */
   dirty: boolean;
-  /** Whether the Repo is running an Action; PR flow Actions wait meanwhile. */
-  busy: boolean;
+  /** The Action the Repo is running, if any; PR flow Actions wait meanwhile. */
+  running: Running["kind"] | undefined;
   disabled: boolean;
   /** The PR being written, if the PR form is open. */
   draft: PrDraft | null;
@@ -43,7 +45,7 @@ type Props = {
  * per Repo, so one Repo's PR link is never shown for another.
  */
 export function PrPanel(props: Props) {
-  const { mainBranch, latestCommit, error, known, head, dirty, busy, disabled, draft, onDraft, onPreview, onRun } = props;
+  const { mainBranch, latestCommit, error, known, head, dirty, running, disabled, draft, onDraft, onPreview, onRun } = props;
   /** A branch-switching Action held until the user says to take the uncommitted changes along. */
   const [asking, setAsking] = useState<PrAction | null>(null);
   const [issue, setIssue] = useState("");
@@ -51,6 +53,7 @@ export function PrPanel(props: Props) {
   /** The link to the PR this panel last opened. */
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const busy = !!running;
   const off = disabled || busy || !mainBranch;
   const issueNumber = issue.trim() === "" ? null : Number(issue);
   const issueOk = issueNumber === null || (Number.isInteger(issueNumber) && issueNumber >= 1);
@@ -121,7 +124,10 @@ export function PrPanel(props: Props) {
     "h-8 min-w-0 rounded-md border bg-background px-2 font-mono text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
   return (
-    <Island aria-label="Pull Requests" className="flex w-full flex-col gap-2 text-sm text-foreground">
+    <Island
+      aria-label="Pull Requests"
+      running={running === "startTaskBranch" || running === "openPr" || running === "backToMain"}
+      className="flex w-full flex-col gap-2 text-sm text-foreground">
       <PanelHeader title="Pull requests">
         {mainBranch && (
           <span className="text-xs text-muted-foreground">
@@ -155,7 +161,9 @@ export function PrPanel(props: Props) {
           className={`${field} flex-1`}
         />
         <Button type="submit" variant="outline" size="sm" disabled={off || !start} {...preview(start)}>
-          <GitBranchPlus />
+          <RunningIcon running={running === "startTaskBranch"}>
+            <GitBranchPlus />
+          </RunningIcon>
           Start Task Branch
         </Button>
       </form>
@@ -177,7 +185,9 @@ export function PrPanel(props: Props) {
           onClick={() => switching({ kind: "backToMain" })}
           {...preview({ kind: "backToMain" })}
         >
-          <Undo2 />
+          <RunningIcon running={running === "backToMain"}>
+            <Undo2 />
+          </RunningIcon>
           Back to {mainBranch ?? "main"} and pull
         </Button>
       </div>
@@ -193,6 +203,7 @@ export function PrPanel(props: Props) {
             here instead, commit or stash them first.
           </span>
           <Button size="sm" autoFocus disabled={busy} onClick={() => switching(asking, true)} {...preview(asking)}>
+            {running === asking.kind && <Spinner />}
             Take them along
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setAsking(null)}>
@@ -231,7 +242,9 @@ export function PrPanel(props: Props) {
               Cancel
             </Button>
             <Button type="submit" size="sm" disabled={off || !open} {...preview(open)}>
-              <GitPullRequestArrow />
+              <RunningIcon running={running === "openPr"}>
+                <GitPullRequestArrow />
+              </RunningIcon>
               Push &amp; Open PR
             </Button>
           </div>
