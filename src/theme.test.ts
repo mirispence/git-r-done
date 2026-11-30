@@ -27,7 +27,7 @@ function blockAfter(marker: string): string {
 }
 
 const light = declaredIn(blockAfter(":root {"));
-const dark = declaredIn(blockAfter("@media (prefers-color-scheme: dark)"));
+const dark = declaredIn(blockAfter("\n.dark {"));
 const themeTokens = declaredIn(blockAfter("@theme inline"));
 
 /** Utility suffixes that are not colours (sizes, sides, alignment, styles). */
@@ -53,6 +53,11 @@ describe("theme", () => {
     }
     const missing = [...used].filter((name) => !themeTokens.has(`--color-${name}`) && !themeTokens.has(`--shadow-${name}`));
     expect(missing).toEqual([]);
+  });
+
+  it("keys dark mode on the dark class, not the media query", () => {
+    expect(css).toMatch(/@custom-variant dark \(&:where\(\.dark, \.dark \*\)\);/);
+    expect(css).not.toMatch(/@media \(prefers-color-scheme/);
   });
 
   it("uses the Segoe UI / system font stack", () => {

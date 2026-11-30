@@ -68,6 +68,8 @@ pub fn run() {
             commands::remove_scan_root,
             commands::repo_sort,
             commands::set_repo_sort,
+            commands::theme,
+            commands::set_theme,
             commands::pinned,
             commands::set_pinned,
             commands::repo_status,

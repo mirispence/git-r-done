@@ -14,7 +14,7 @@ use crate::changes::{self, ChangedFile, FileAction, UnfinishedMerge};
 use crate::git::GitError;
 use crate::history::{self, HistoryAction};
 use crate::pr_flow::{self, PrAction, PrInfo};
-use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, RepoSort, Settings, StateError};
+use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, RepoSort, Settings, StateError, Theme};
 use crate::repo_status::{RepoStatus, StatusError, read_status};
 use crate::scan::{find_repos, find_repos_under, is_repo_root};
 use crate::setup::{self, FolderFacts, GithubCheck, PlannedStep, SetupAnswers, SetupChecks, SetupRun};
@@ -153,6 +153,18 @@ pub fn repo_sort(list: ListState<'_>) -> RepoSort {
 #[tauri::command]
 pub fn set_repo_sort(sort: RepoSort, list: ListState<'_>) -> Result<(), UiError> {
     Ok(lock(&list).set_sort(sort)?)
+}
+
+/// The colour theme: System, Light or Dark.
+#[tauri::command]
+pub fn theme(list: ListState<'_>) -> Theme {
+    lock(&list).theme()
+}
+
+/// Saves the colour theme.
+#[tauri::command]
+pub fn set_theme(theme: Theme, list: ListState<'_>) -> Result<(), UiError> {
+    Ok(lock(&list).set_theme(theme)?)
 }
 
 /// Whether the window is pinned above other windows.

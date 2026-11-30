@@ -13,7 +13,7 @@ type Props = {
 
 /** Shared look of the filter box and the sort dropdown. */
 const controlClass =
-  "h-7 min-w-0 rounded-md border bg-background px-2 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+  "h-7 min-w-0 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
 type ControlsProps = {
   sort: RepoSort;
@@ -50,7 +50,7 @@ export function RepoListControls({ sort, onSort, filter, onFilter }: ControlsPro
 /** The Repo List in the sidebar, each row showing its Repo Status. */
 export function RepoList({ repos, statuses, selected, onSelect }: Props) {
   return (
-    <ul aria-label="Repo List" className="flex-1 overflow-y-auto px-1.5 pb-2">
+    <ul aria-label="Repo List" className="flex flex-1 flex-col gap-px overflow-y-auto px-1.5 pb-1.5">
       {repos.map((repo) => {
         const entry = statuses[repo.path];
         const isSelected = repo.path === selected;
@@ -62,8 +62,8 @@ export function RepoList({ repos, statuses, selected, onSelect }: Props) {
               onClick={() => onSelect(repo.path)}
               aria-current={isSelected || undefined}
               className={cn(
-                "flex w-full flex-col rounded-md px-2 py-1.5 text-left hover:bg-sidebar-accent",
-                isSelected && "bg-card shadow-xs",
+                "flex w-full flex-col rounded-lg px-2 py-1 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                isSelected ? "bg-brand-soft" : "hover:bg-accent",
               )}
             >
               <span className="flex w-full items-center gap-1.5">
@@ -74,7 +74,7 @@ export function RepoList({ repos, statuses, selected, onSelect }: Props) {
                   {repo.name}
                 </span>
                 {entry && "status" in entry && entry.status.dirty && (
-                  <span role="img" aria-label="Uncommitted changes" className="size-2 shrink-0 rounded-full bg-brand" />
+                  <span role="img" aria-label="Uncommitted changes" className="size-2 shrink-0 rounded-full bg-change-modified" />
                 )}
               </span>
               <StatusLine entry={entry} />
@@ -87,29 +87,33 @@ export function RepoList({ repos, statuses, selected, onSelect }: Props) {
 }
 
 function StatusLine({ entry }: { entry: StatusEntry | undefined }) {
-  if (!entry) return <span className="text-xs text-muted-foreground">…</span>;
+  if (!entry) return <span className="text-xs leading-4 text-muted-foreground">…</span>;
   if ("missing" in entry) {
     return (
-      <span title="This folder is gone or is no longer a git repository" className="text-xs font-medium text-destructive">
+      <span title="This folder is gone or is no longer a git repository" className="text-xs leading-4 font-medium text-status-error">
         Missing
       </span>
     );
   }
   if ("error" in entry) {
     return (
-      <span title={entry.error} className="text-xs text-destructive">
+      <span title={entry.error} className="text-xs leading-4 text-status-error">
         Status failed
       </span>
     );
   }
   const { head, upstream } = entry.status;
   return (
-    <span className="flex w-full items-center gap-2 font-mono text-xs text-muted-foreground">
+    <span className="flex w-full items-center gap-2 font-mono text-xs leading-4 text-muted-foreground">
       <span className="truncate">{head.kind === "branch" ? head.name : `detached @ ${head.commit}`}</span>
       {upstream && (
         <>
-          <span aria-label={`${upstream.ahead} ahead`}>↑{upstream.ahead}</span>
-          <span aria-label={`${upstream.behind} behind`}>↓{upstream.behind}</span>
+          <span aria-label={`${upstream.ahead} ahead`} className={cn(upstream.ahead > 0 && "text-status-ahead")}>
+            ↑{upstream.ahead}
+          </span>
+          <span aria-label={`${upstream.behind} behind`} className={cn(upstream.behind > 0 && "text-status-behind")}>
+            ↓{upstream.behind}
+          </span>
         </>
       )}
     </span>

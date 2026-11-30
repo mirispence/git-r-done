@@ -70,6 +70,19 @@ export function setRepoSort(sort: RepoSort): Promise<void> {
   return invoke<void>("set_repo_sort", { sort });
 }
 
+/** The colour theme: follow the operating system, or always light or dark. */
+export type Theme = "system" | "light" | "dark";
+
+/** The saved colour theme (System until the user picks another). */
+export function getTheme(): Promise<Theme> {
+  return invoke<Theme>("theme");
+}
+
+/** Saves the colour theme, so it survives restarts. */
+export function setTheme(theme: Theme): Promise<void> {
+  return invoke<void>("set_theme", { theme });
+}
+
 /** Whether the window is pinned above other windows (off until the user pins it). */
 export function getPinned(): Promise<boolean> {
   return invoke<boolean>("pinned");

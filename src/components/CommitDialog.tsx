@@ -136,26 +136,24 @@ export function CommitDialog(props: Props) {
   };
 
   return (
-    <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/70 p-6 backdrop-blur-xs">
+    <div className="absolute inset-0 z-10 flex items-center justify-center bg-canvas/70 p-6 backdrop-blur-xs">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Commit"
-        className="flex max-h-full w-full max-w-xl flex-col gap-3 rounded-lg border bg-card p-4 text-sm text-foreground shadow-lg"
+        className="flex max-h-full w-full max-w-xl flex-col gap-3 rounded-island bg-card p-4 text-sm text-foreground shadow-lg ring-1 ring-border"
       >
-        <h2 className="font-medium">
-          Commit to <strong>{repoName}</strong>
-        </h2>
+        <h2 className="font-semibold">Commit to {repoName}</h2>
         {unfinished && (
-          <p className="rounded-md bg-accent px-2 py-1.5 text-xs">
+          <p className="rounded-lg bg-muted px-2 py-1.5 text-xs">
             A {name} is in progress. Committing finishes it, so every changed file is included
             {unfinished.queued && `, then carries on with the commits queued after it`}.
           </p>
         )}
-        <ul className="min-h-0 flex-1 overflow-y-auto rounded-md border">
+        <ul className="min-h-0 flex-1 overflow-y-auto rounded-lg bg-muted/60 py-1">
           {files.map((file) => (
             <li key={file.path}>
-              <label className="flex items-center gap-2 px-2 py-0.5 hover:bg-accent">
+              <label className="mx-1 flex items-center gap-2 rounded-md px-2 py-0.5 hover:bg-accent">
                 <input
                   type="checkbox"
                   aria-label={file.path}
@@ -172,24 +170,24 @@ export function CommitDialog(props: Props) {
           ))}
         </ul>
         {clash && (
-          <p className="text-xs text-destructive">
+          <p className="text-xs text-status-error">
             {clash.path} was renamed from {clash.origPath}, and the new {clash.origPath} is left out. Committing the
             rename would take it too: tick both, or neither.
           </p>
         )}
         {nothingToCommit && (
-          <p className="text-xs text-destructive">
+          <p className="text-xs text-status-error">
             Nothing is left to commit: the conflicts were resolved by keeping the branch as it was. Skip this commit to
             {unfinished?.queued ? " carry on with the commits queued after it" : ` end the ${name}`}.
           </p>
         )}
         {conflicted && (
-          <p className="text-xs text-destructive">
+          <p className="text-xs text-status-error">
             {conflicted.path} is still conflicted. Resolve the conflict and stage the file before finishing the{" "}
             {name}.
           </p>
         )}
-        <label htmlFor={messageId} className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        <label htmlFor={messageId} className="font-medium text-foreground">
           Commit Message
         </label>
         <textarea
