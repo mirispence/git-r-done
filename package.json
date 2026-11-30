@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "bump": "node scripts/version.mjs bump"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.5.0",
