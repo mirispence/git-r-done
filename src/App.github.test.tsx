@@ -161,6 +161,20 @@ describe("GitHub panel", () => {
     ]);
   });
 
+  it("asks GitHub again on Refresh, so a move finished elsewhere is offered", async () => {
+    const state = backend({ repos: [ALPHA], owners: OWNERS, remotes: { [ALPHA.path]: ON_PERSONAL } });
+    render(<App />);
+    await userEvent.click(within(await row("alpha")).getByRole("button"));
+    const panel = await screen.findByRole("region", { name: "GitHub" });
+    await within(panel).findByText("someone/alpha");
+    expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
+
+    state.remotes[ALPHA.path] = { ...ON_PERSONAL, movedTo: { owner: "my-org", name: "alpha" } };
+    await userEvent.click(screen.getByRole("button", { name: /refresh/i }));
+
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("GitHub says this repository is now my-org/alpha.");
+  });
+
   it("says when there is no origin", async () => {
     backend({ repos: [ALPHA], owners: OWNERS });
     render(<App />);

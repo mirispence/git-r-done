@@ -18,6 +18,8 @@ import { ownerChoices, useGithubOwners } from "@/lib/useGithubOwners";
 
 type Props = {
   path: string;
+  /** Re-read origin and ask GitHub again whenever this changes: pass the Repo's Repo Status entry, so Refresh and window focus check for a move. */
+  version: unknown;
   /** The Action the Repo is running, if any; Remote Actions wait meanwhile. */
   running: Running["kind"] | undefined;
   disabled: boolean;
@@ -33,7 +35,7 @@ const full = (slug: RepoSlug) => `${slug.owner}/${slug.name}`;
  * transferring it on GitHub too, or only pointing origin there. Give it a
  * `key` per Repo, so one Repo's answer never shows for another.
  */
-export function RemotePanel({ path, running, disabled, onRun }: Props) {
+export function RemotePanel({ path, version, running, disabled, onRun }: Props) {
   const [info, setInfo] = useState<RemoteInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Bumped after a Remote Action, to read origin again. */
@@ -60,7 +62,7 @@ export function RemotePanel({ path, running, disabled, onRun }: Props) {
     return () => {
       live = false;
     };
-  }, [path, round]);
+  }, [path, round, version]);
 
   const repo = info?.repo ?? null;
   const change: RemoteAction | null = repo && newOwner ? { kind: "retarget", to: `${newOwner}/${repo.name}`, transfer } : null;

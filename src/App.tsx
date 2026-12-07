@@ -630,6 +630,7 @@ export default function App() {
                     // Each Repo reads its own origin, so one Repo's GitHub answer never shows for another.
                     key={`remote|${current.path}`}
                     path={current.path}
+                    version={statuses[current.path]}
                     running={running?.kind}
                     disabled={!actions.ready}
                     onRun={(action) => {
