@@ -7,11 +7,13 @@ import {
   fileActionCommands,
   historyActionCommands,
   prActionCommands,
+  remoteActionCommands,
   runAction,
   runBranchAction,
   runFileAction,
   runHistoryAction,
   runPrAction,
+  runRemoteAction,
   runSetup as runSetupPlan,
   setupPlan,
   type Action,
@@ -20,6 +22,7 @@ import {
   type FileAction,
   type HistoryAction,
   type PrAction,
+  type RemoteAction,
   type FolderFacts,
   type Repo,
   type SetupAnswers,
@@ -39,12 +42,12 @@ export type LogEntry = {
 
 /** What a Repo is running: which Action, and its commands once known. */
 export type Running = {
-  kind: Action | FileAction["kind"] | BranchAction["kind"] | HistoryAction["kind"] | PrAction["kind"] | "setup";
+  kind: Action | FileAction["kind"] | BranchAction["kind"] | HistoryAction["kind"] | PrAction["kind"] | RemoteAction["kind"] | "setup";
   commands: string[];
 };
 
 /** Where an Action is started from, so that panel's island can show it running. */
-export type ActionPanelId = "actions" | "changes" | "branches" | "history" | "pr" | "setup";
+export type ActionPanelId = "actions" | "changes" | "branches" | "history" | "pr" | "remote" | "setup";
 
 const ACTION_INFO: Record<Running["kind"], { name: string; panel: ActionPanelId }> = {
   fetch: { name: "Fetch", panel: "actions" },
@@ -65,6 +68,7 @@ const ACTION_INFO: Record<Running["kind"], { name: string; panel: ActionPanelId 
   startTaskBranch: { name: "Start Task Branch", panel: "pr" },
   openPr: { name: "Open PR", panel: "pr" },
   backToMain: { name: "Back to main", panel: "pr" },
+  retarget: { name: "Change GitHub owner", panel: "remote" },
   setup: { name: "Setup", panel: "setup" },
 };
 
@@ -250,6 +254,24 @@ export function useActions(onDone: (path: string) => void) {
   );
 
   /**
+   * Transfers a Repo to another GitHub owner and points origin at it, or
+   * points origin where GitHub says the repository moved. Resolves like `runHistory`.
+   */
+  const runRemote = useCallback(
+    async (repo: Repo, action: RemoteAction) => {
+      let runs: ActionRun[] = [];
+      const ok = await execute(
+        repo,
+        action.kind,
+        () => remoteActionCommands(repo.path, action),
+        async () => (runs = await runRemoteAction(repo.path, action)),
+      );
+      return { ok, runs };
+    },
+    [execute],
+  );
+
+  /**
    * Runs the Setup plan in `folder`, logged under `label`. Resolves with what
    * it did; null if nothing ran (the folder was busy, or the plan was refused).
    */
@@ -320,6 +342,7 @@ export function useActions(onDone: (path: string) => void) {
     runBranch,
     runHistory,
     runPr,
+    runRemote,
     runSetup,
     record,
     fetchAll,

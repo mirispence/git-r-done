@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::{ActionRun, program_line};
 use crate::git;
+use crate::github::valid_owner;
+use crate::repo_list::SetupDefaults;
 
 /// GitHub rejects files larger than this.
 pub const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
@@ -81,6 +83,8 @@ pub struct FolderFacts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GithubCheck {
+    /// The owner checked under; None when no owner was known.
+    pub owner: Option<String>,
     /// The repository name checked.
     pub name: String,
     pub check: Check,
@@ -97,8 +101,13 @@ pub struct SetupChecks {
     pub folder: String,
     /// The suggested repository name: the folder's name, sanitized.
     pub name: String,
-    /// The GitHub username, if gh is signed in.
+    /// The suggested owner of a created repository: the default owner from
+    /// Settings, else the signed-in GitHub account.
     pub owner: Option<String>,
+    /// The signed-in GitHub account, if gh is signed in.
+    pub login: Option<String>,
+    /// Whether a created repository starts out private, from Settings.
+    pub private: bool,
     pub checks: Vec<Check>,
     /// None when the folder can't be set up at all: git is missing, or it is
     /// inside another repository, or its `.git` is unusable.
@@ -110,8 +119,9 @@ pub struct SetupChecks {
     pub runs: Vec<ActionRun>,
 }
 
-/// Runs every Setup check on `folder`. Changes nothing.
-pub fn run_checks(folder: &Path) -> SetupChecks {
+/// Runs every Setup check on `folder`, suggesting the owner and visibility
+/// in `defaults`. Changes nothing.
+pub fn run_checks(folder: &Path, defaults: &SetupDefaults) -> SetupChecks {
     let mut r = Runner::new(folder);
     let name = sanitize_repo_name(folder.file_name().map(|n| n.to_string_lossy()).unwrap_or_default().trim());
     let tools = check_tools(&mut r);
@@ -123,11 +133,22 @@ pub fn run_checks(folder: &Path) -> SetupChecks {
         r.runs.extend(found.runs);
         facts = found.facts;
     }
+    let owner = defaults.owner.clone().filter(|o| valid_owner(o)).or_else(|| tools.owner.clone());
     let github = facts
         .as_ref()
         .filter(|f| f.origin.is_none())
-        .map(|_| check_github(folder, tools.owner.as_deref(), &name));
-    SetupChecks { folder: folder.display().to_string(), name, owner: tools.owner, checks, facts, github, runs: r.runs }
+        .map(|_| check_github(folder, owner.as_deref(), &name));
+    SetupChecks {
+        folder: folder.display().to_string(),
+        name,
+        owner,
+        login: tools.owner,
+        private: defaults.private,
+        checks,
+        facts,
+        github,
+        runs: r.runs,
+    }
 }
 
 /// What the commands answered; `code` is None when the program wouldn't start.
@@ -431,7 +452,7 @@ fn large_files(r: &mut Runner, folder: &Path, is_repo: bool, max_bytes: u64) -> 
 pub fn check_github(dir: &Path, owner: Option<&str>, name: &str) -> GithubCheck {
     let mut r = Runner::new(dir);
     let (check, url) = github_check(&mut r, owner, name);
-    GithubCheck { name: name.to_owned(), check, url, runs: r.runs }
+    GithubCheck { owner: owner.map(str::to_owned), name: name.to_owned(), check, url, runs: r.runs }
 }
 
 fn github_check(r: &mut Runner, owner: Option<&str>, name: &str) -> (Check, Option<String>) {
@@ -441,6 +462,9 @@ fn github_check(r: &mut Runner, owner: Option<&str>, name: &str) -> (Check, Opti
     let Some(owner) = owner else {
         return (check(Level::Error, "GitHub can't be checked for the name while your GitHub username is unknown"), None);
     };
+    if !valid_owner(owner) {
+        return (check(Level::Error, format!("{owner} is not a valid GitHub account or organization name")), None);
+    }
     let full = format!("{owner}/{name}");
     let answer = r.run("gh", &["repo", "view", &full, "--json", "url", "--jq", ".url"], true, false);
     if answer.ok() {
@@ -635,6 +659,10 @@ pub fn build_gitignore(types: &[ProjectType]) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupAnswers {
+    /// The account or organization to create the GitHub repository under;
+    /// None for the signed-in account.
+    #[serde(default)]
+    pub owner: Option<String>,
     /// The GitHub repository to create; unused when origin is set or a repository is linked.
     pub name: String,
     /// Whether a created GitHub repository is private.
@@ -662,7 +690,7 @@ pub enum SetupStep {
     /// Re-checks for files over 100 MB, then stages everything and commits.
     Commit(String),
     /// Creates the GitHub repository, sets it as origin and pushes.
-    CreateGithub { name: String, private: bool },
+    CreateGithub { owner: Option<String>, name: String, private: bool },
     /// Adds this remote address as origin.
     Link(String),
     /// Pushes this branch to origin, setting its upstream.
@@ -698,9 +726,13 @@ impl SetupStep {
                 "Check again for files over 100 MB, then stage everything and commit".to_owned(),
                 vec![git(&LIST_FILES), git(&["add", "-A"]), git(&["commit", "-m", message])],
             ),
-            SetupStep::CreateGithub { name, private } => (
-                format!("Create the {} GitHub repository {name}, set it as origin and push", visibility(*private)),
-                vec![program_line("gh", &create_args(name, *private))],
+            SetupStep::CreateGithub { owner, name, private } => (
+                format!(
+                    "Create the {} GitHub repository {}, set it as origin and push",
+                    visibility(*private),
+                    full_name(owner.as_deref(), name)
+                ),
+                vec![program_line("gh", &create_args(owner.as_deref(), name, *private))],
             ),
             SetupStep::Link(url) => {
                 (format!("Link {url} as origin"), vec![git(&["remote", "add", "origin", url])])
@@ -717,11 +749,19 @@ fn visibility(private: bool) -> &'static str {
     if private { "private" } else { "public" }
 }
 
+/// `owner/name`, or just `name` without an owner (gh then uses the signed-in account).
+fn full_name(owner: Option<&str>, name: &str) -> String {
+    owner.map_or_else(|| name.to_owned(), |o| format!("{o}/{name}"))
+}
+
 /// The gh arguments that create the GitHub repository, set it as origin and
 /// push. The name comes after `--`, so one starting with `-` is never an option.
-fn create_args(name: &str, private: bool) -> [&str; 8] {
+fn create_args(owner: Option<&str>, name: &str, private: bool) -> Vec<String> {
     let vis = if private { "--private" } else { "--public" };
-    ["repo", "create", vis, "--source=.", "--remote=origin", "--push", "--", name]
+    let mut args: Vec<String> =
+        ["repo", "create", vis, "--source=.", "--remote=origin", "--push", "--"].map(str::to_owned).into();
+    args.push(full_name(owner, name));
+    args
 }
 
 /// Whether committing everything would record something beyond the folder's
@@ -780,7 +820,14 @@ pub fn plan(facts: &FolderFacts, answers: &SetupAnswers) -> Result<Vec<SetupStep
         }
         // gh pushes the current branch, so there must be one.
         branch()?;
-        steps.push(SetupStep::CreateGithub { name: answers.name.clone(), private: answers.private });
+        if answers.owner.as_deref().is_some_and(|o| !valid_owner(o)) {
+            return Err("The owner is not a valid GitHub account or organization name.".into());
+        }
+        steps.push(SetupStep::CreateGithub {
+            owner: answers.owner.clone(),
+            name: answers.name.clone(),
+            private: answers.private,
+        });
     }
     Ok(steps)
 }
@@ -908,8 +955,9 @@ fn run_step(r: &mut Runner, folder: &Path, step: &SetupStep) -> bool {
             }
             r.must("git", &["add", "-A"]) && r.must("git", &["commit", "-m", message])
         }
-        SetupStep::CreateGithub { name, private } => {
-            r.must("gh", &create_args(name, *private))
+        SetupStep::CreateGithub { owner, name, private } => {
+            let args = create_args(owner.as_deref(), name, *private);
+            r.must("gh", &args.iter().map(String::as_str).collect::<Vec<_>>())
         }
         SetupStep::Link(url) => {
             if git::run(folder, &["remote", "get-url", "origin"]).is_ok() {
@@ -1120,6 +1168,7 @@ mod tests {
 
     fn answers() -> SetupAnswers {
         SetupAnswers {
+            owner: None,
             name: "my-app".into(),
             private: true,
             append_env: false,
@@ -1138,7 +1187,7 @@ mod tests {
                 SetupStep::Init,
                 SetupStep::CreateGitignore(vec![ProjectType::Node]),
                 SetupStep::Commit("Initial commit".into()),
-                SetupStep::CreateGithub { name: "my-app".into(), private: true },
+                SetupStep::CreateGithub { owner: None, name: "my-app".into(), private: true },
             ]
         );
     }
@@ -1150,7 +1199,8 @@ mod tests {
             SetupStep::CreateGitignore(vec![]),
             SetupStep::AppendEnv,
             SetupStep::Commit("It's done".into()),
-            SetupStep::CreateGithub { name: "x".into(), private: false },
+            SetupStep::CreateGithub { owner: None, name: "x".into(), private: false },
+            SetupStep::CreateGithub { owner: Some("my-org".into()), name: "x".into(), private: true },
             SetupStep::Link("https://github.com/me/x.git".into()),
             SetupStep::Push("main".into()),
         ];
@@ -1167,6 +1217,7 @@ mod tests {
                     "git commit -m 'It''s done'".into()
                 ],
                 vec!["gh repo create --public --source=. --remote=origin --push -- x".into()],
+                vec!["gh repo create --private --source=. --remote=origin --push -- my-org/x".into()],
                 vec!["git remote add origin https://github.com/me/x.git".into()],
                 vec!["git push -u origin main".into()],
             ]
@@ -1197,7 +1248,7 @@ mod tests {
     fn pending_changes_are_committed_only_when_asked() {
         let facts = FolderFacts { dirty: true, ..repo_facts() };
         let skip = SetupAnswers { commit_message: None, ..answers() };
-        assert_eq!(plan(&facts, &skip).unwrap(), [SetupStep::CreateGithub { name: "my-app".into(), private: true }]);
+        assert_eq!(plan(&facts, &skip).unwrap(), [SetupStep::CreateGithub { owner: None, name: "my-app".into(), private: true }]);
         let commit = SetupAnswers { commit_message: Some("Pending".into()), ..answers() };
         assert_eq!(plan(&facts, &commit).unwrap()[0], SetupStep::Commit("Pending".into()));
     }
@@ -1206,6 +1257,17 @@ mod tests {
     fn a_clean_repo_has_nothing_to_commit() {
         assert!(!asks_commit(&repo_facts(), &answers()));
         assert_eq!(plan(&repo_facts(), &answers()).unwrap().len(), 1, "only the GitHub repository");
+    }
+
+    #[test]
+    fn the_chosen_owner_is_planned_and_checked() {
+        let org = SetupAnswers { owner: Some("my-org".into()), ..answers() };
+        assert_eq!(
+            plan(&repo_facts(), &org).unwrap(),
+            [SetupStep::CreateGithub { owner: Some("my-org".into()), name: "my-app".into(), private: true }]
+        );
+        let bad = SetupAnswers { owner: Some("not/an owner".into()), ..answers() };
+        assert!(plan(&repo_facts(), &bad).is_err());
     }
 
     #[test]

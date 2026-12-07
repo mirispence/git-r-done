@@ -25,6 +25,7 @@ import { RunningIcon } from "@/components/ui/busy";
 import { Button } from "@/components/ui/button";
 import { Island, PanelHeader } from "@/components/ui/island";
 import { RepoList, RepoListControls } from "@/components/RepoList";
+import { RemotePanel } from "@/components/RemotePanel";
 import { SettingsView } from "@/components/SettingsView";
 import { SetupPanel } from "@/components/SetupPanel";
 import {
@@ -35,6 +36,7 @@ import {
   getPinned,
   getRepoSort,
   getSettings,
+  setSetupDefaults,
   historyActionCommands,
   listRepos,
   onLaunchPath,
@@ -55,6 +57,7 @@ import {
   type Repo,
   type RepoSort,
   type Settings,
+  type SetupDefaults,
 } from "@/lib/api";
 import { actionPanel, useActions, type ActionPanelId } from "@/lib/useActions";
 import { useBranches } from "@/lib/useBranches";
@@ -288,6 +291,10 @@ export default function App() {
     run(async () => setSettings(await removeScanRoot(path)));
   }
 
+  function onSetupDefaults(defaults: SetupDefaults) {
+    run(async () => setSettings(await setSetupDefaults(defaults)));
+  }
+
   function select(path: string) {
     selectedRef.current = path;
     setSelected(path);
@@ -515,6 +522,7 @@ export default function App() {
                 onTheme={setTheme}
                 onRemoveScanRoot={onRemoveScanRoot}
                 onUnexclude={onUnexclude}
+                onSetupDefaults={onSetupDefaults}
               />
             ) : setup ? (
               <SetupPanel
@@ -615,6 +623,20 @@ export default function App() {
                     }}
                     onPreview={setHoveredPr}
                     onRun={(action) => onPr(current, action)}
+                  />
+                )}
+                {!currentMissing && (
+                  <RemotePanel
+                    // Each Repo reads its own origin, so one Repo's GitHub answer never shows for another.
+                    key={`remote|${current.path}`}
+                    path={current.path}
+                    version={statuses[current.path]}
+                    running={running?.kind}
+                    disabled={!actions.ready}
+                    onRun={(action) => {
+                      markUsed(current);
+                      return actions.runRemote(current, action);
+                    }}
                   />
                 )}
                 {!currentMissing && (

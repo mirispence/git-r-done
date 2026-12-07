@@ -3,7 +3,8 @@ import { Monitor, Moon, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Island, PanelHeader } from "@/components/ui/island";
-import type { Settings, Theme } from "@/lib/api";
+import type { Settings, SetupDefaults, Theme } from "@/lib/api";
+import { ownerChoices, useGithubOwners } from "@/lib/useGithubOwners";
 import { SHORTCUTS } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
@@ -13,10 +14,11 @@ type Props = {
   onTheme: (theme: Theme) => void;
   onRemoveScanRoot: (path: string) => void;
   onUnexclude: (path: string) => void;
+  onSetupDefaults: (defaults: SetupDefaults) => void;
 };
 
-/** The theme, Scan Roots and Excluded Repos (with remove and un-exclude), and the keyboard shortcuts. */
-export function SettingsView({ settings, theme, onTheme, onRemoveScanRoot, onUnexclude }: Props) {
+/** The theme, Scan Roots and Excluded Repos (with remove and un-exclude), Setup's defaults, and the keyboard shortcuts. */
+export function SettingsView({ settings, theme, onTheme, onRemoveScanRoot, onUnexclude, onSetupDefaults }: Props) {
   return (
     <Island aria-label="Settings" className="flex w-full flex-col gap-6 self-start p-4 text-sm">
       <PanelHeader as="h1" title="Settings" className="-mb-2" />
@@ -43,6 +45,7 @@ export function SettingsView({ settings, theme, onTheme, onRemoveScanRoot, onUne
           </Button>
         )}
       />
+      {settings && <SetupDefaultsForm defaults={settings.setupDefaults} onChange={onSetupDefaults} />}
       <div className="flex flex-col gap-1.5">
         <h2 className="font-medium text-foreground">Keyboard shortcuts</h2>
         <p className="text-xs text-muted-foreground">
@@ -63,6 +66,43 @@ export function SettingsView({ settings, theme, onTheme, onRemoveScanRoot, onUne
         </dl>
       </div>
     </Island>
+  );
+}
+
+/** The owner and visibility Setup suggests for a GitHub repository it creates; each change is saved. */
+function SetupDefaultsForm({ defaults, onChange }: { defaults: SetupDefaults; onChange: (d: SetupDefaults) => void }) {
+  const owners = useGithubOwners();
+  return (
+    <div role="group" aria-label="New GitHub repositories" className="flex flex-col gap-1.5">
+      <h2 className="font-medium text-foreground">New GitHub repositories</h2>
+      <p className="text-xs text-muted-foreground">What Setup suggests when it creates one; you can change both each time.</p>
+      <label className="flex items-center gap-2 text-foreground">
+        Default owner
+        <select
+          value={defaults.owner ?? ""}
+          onChange={(e) => onChange({ ...defaults, owner: e.target.value || null })}
+          className="rounded-md border border-input bg-background px-2 py-1 font-mono text-sm"
+        >
+          <option value="">{owners?.login ? `Your account (${owners.login})` : "Your account"}</option>
+          {ownerChoices(owners, defaults.owner)
+            .filter((o) => o !== owners?.login)
+            .map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+        </select>
+      </label>
+      {owners?.error && <p className="text-xs text-muted-foreground">Couldn't list your organizations: {owners.error}</p>}
+      <label className="flex items-center gap-2 text-foreground">
+        <input
+          type="checkbox"
+          checked={defaults.private}
+          onChange={(e) => onChange({ ...defaults, private: e.target.checked })}
+        />
+        Private by default
+      </label>
+    </div>
   );
 }
 

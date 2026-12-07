@@ -12,9 +12,10 @@ use crate::actions::{self, Action, ActionRun};
 use crate::branches::{self, BranchAction};
 use crate::changes::{self, ChangedFile, FileAction, UnfinishedMerge};
 use crate::git::GitError;
+use crate::github::{self, GithubOwners, RemoteAction, RemoteInfo, valid_owner};
 use crate::history::{self, HistoryAction};
 use crate::pr_flow::{self, PrAction, PrInfo};
-use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, RepoSort, Settings, StateError, Theme};
+use crate::repo_list::{AddRepoError, AddScanRootError, Repo, RepoList, RepoSort, Settings, SetupDefaults, StateError, Theme};
 use crate::repo_status::{RepoStatus, StatusError, read_status};
 use crate::scan::{find_repos, find_repos_under, is_repo_root};
 use crate::setup::{self, FolderFacts, GithubCheck, PlannedStep, SetupAnswers, SetupChecks, SetupRun};
@@ -141,6 +142,25 @@ pub fn remove_scan_root(path: String, list: ListState<'_>) -> Result<Settings, U
     let mut list = lock(&list);
     list.remove_scan_root(&path)?;
     Ok(list.settings())
+}
+
+/// Saves what Setup suggests for a GitHub repository it creates.
+#[tauri::command]
+pub fn set_setup_defaults(defaults: SetupDefaults, list: ListState<'_>) -> Result<Settings, UiError> {
+    if defaults.owner.as_deref().is_some_and(|o| !valid_owner(o)) {
+        return Err(UiError { kind: "invalid", message: "That is not a valid GitHub account or organization name.".into() });
+    }
+    let mut list = lock(&list);
+    list.set_setup_defaults(defaults)?;
+    Ok(list.settings())
+}
+
+/// The signed-in GitHub account and its organizations, asked of gh on a
+/// worker thread, run in the user's home folder.
+#[tauri::command]
+pub async fn github_owners() -> Result<GithubOwners, UiError> {
+    let dir = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
+    blocking(move || github::owners(&dir.unwrap_or_else(std::env::temp_dir))).await
 }
 
 /// How the Repo List is ordered.
@@ -388,13 +408,47 @@ pub async fn run_pr_action(
     Ok(blocking(move || pr_flow::run_pr_action(Path::new(&path), &action)).await??)
 }
 
+/// Where a Repo's origin points on GitHub, and whether GitHub says it has
+/// moved, read on a worker thread.
+#[tauri::command]
+pub async fn remote_info(path: String) -> Result<RemoteInfo, UiError> {
+    Ok(blocking(move || github::remote_info(Path::new(&path))).await??)
+}
+
+fn validate_remote(action: &RemoteAction) -> Result<(), UiError> {
+    action.validate().map_err(|message| UiError { kind: "invalid", message: message.into() })
+}
+
+/// The Command Preview of a Remote Action: each step's command line. It
+/// names origin, so it is read on a worker thread.
+#[tauri::command]
+pub async fn remote_action_commands(path: String, action: RemoteAction) -> Result<Vec<String>, UiError> {
+    validate_remote(&action)?;
+    Ok(blocking(move || github::remote_action_commands(Path::new(&path), &action)).await??)
+}
+
+/// Runs a Remote Action (transfer to another owner, point origin elsewhere)
+/// like `run_file_action`. Returns a run per step that ran; a failed step stops the rest.
+#[tauri::command]
+pub async fn run_remote_action(
+    path: String,
+    action: RemoteAction,
+    list: ListState<'_>,
+    busy: tauri::State<'_, BusyRepos>,
+) -> Result<Vec<ActionRun>, UiError> {
+    validate_remote(&action)?;
+    let _busy = start_action(&path, true, &list, &busy)?;
+    Ok(blocking(move || github::run_remote_action(Path::new(&path), &action)).await??)
+}
+
 /// The Setup checks of a folder, run on a worker thread. They change nothing.
 #[tauri::command]
-pub async fn setup_checks(path: String) -> Result<SetupChecks, UiError> {
+pub async fn setup_checks(path: String, list: ListState<'_>) -> Result<SetupChecks, UiError> {
     if !Path::new(&path).is_dir() {
         return Err(UiError { kind: "notAFolder", message: format!("{path} is not a folder") });
     }
-    blocking(move || setup::run_checks(Path::new(&path))).await
+    let defaults = lock(&list).setup_defaults();
+    blocking(move || setup::run_checks(Path::new(&path), &defaults)).await
 }
 
 /// Whether `name` is free under `owner` on GitHub, asked with gh in the

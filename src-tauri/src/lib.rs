@@ -6,6 +6,7 @@ pub mod branches;
 pub mod changes;
 pub mod commands;
 pub mod git;
+pub mod github;
 pub mod history;
 pub mod launch;
 pub mod pr_flow;
@@ -66,6 +67,8 @@ pub fn run() {
             commands::settings,
             commands::unexclude_repo,
             commands::remove_scan_root,
+            commands::set_setup_defaults,
+            commands::github_owners,
             commands::repo_sort,
             commands::set_repo_sort,
             commands::theme,
@@ -86,6 +89,9 @@ pub fn run() {
             commands::pr_info,
             commands::pr_action_commands,
             commands::run_pr_action,
+            commands::remote_info,
+            commands::remote_action_commands,
+            commands::run_remote_action,
             commands::take_launch_path,
             commands::setup_checks,
             commands::setup_github_check,

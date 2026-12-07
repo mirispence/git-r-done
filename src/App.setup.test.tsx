@@ -27,6 +27,8 @@ function checks(change: Partial<SetupChecks> = {}): SetupChecks {
     folder: FOLDER,
     name: "My-App",
     owner: "someone",
+    login: "someone",
+    private: true,
     checks: [
       { level: "ok", text: "git and gh are on PATH" },
       { level: "info", text: "Not a git repository yet; Setup will initialise it on branch main" },
@@ -229,7 +231,7 @@ describe("Setup plan and run", () => {
       "Initialise git on branch main",
       "Create .gitignore",
       "Check again for files over 100 MB, then stage everything and commit",
-      "Create the public GitHub repository My-App, set it as origin and push",
+      "Create the public GitHub repository someone/My-App, set it as origin and push",
     ]);
     expect(previewed()).toEqual([
       "$ git init -b main",
@@ -237,7 +239,7 @@ describe("Setup plan and run", () => {
       "$ git ls-files -z -co --exclude-standard",
       "$ git add -A",
       "$ git commit -m 'Initial commit'",
-      "$ gh repo create --public --source=. --remote=origin --push -- My-App",
+      "$ gh repo create --public --source=. --remote=origin --push -- someone/My-App",
     ]);
     expect(calls("run_setup")).toBe(0);
     expect(within(panel).getByRole("textbox", { name: "Repository name" })).toBeDisabled();
@@ -260,7 +262,7 @@ describe("Setup plan and run", () => {
       {
         path: FOLDER,
         facts: FACTS,
-        answers: { name: "My-App", private: true, appendEnv: false, commitMessage: "First", link: null, push: false },
+        answers: { owner: "someone", name: "My-App", private: true, appendEnv: false, commitMessage: "First", link: null, push: false },
       },
     ]);
     await userEvent.click(screen.getByRole("button", { name: /^Log/ }));
