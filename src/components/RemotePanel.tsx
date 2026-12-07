@@ -80,9 +80,10 @@ export function RemotePanel({ path, version, running, disabled, onRun }: Props) 
     return () => {
       live = false;
     };
-    // The action is rebuilt each render; its key says when it really changed.
+    // The action is rebuilt each render; its key says when it really changed. The commands name
+    // origin too, so a changed origin (seen on Refresh) rebuilds them before they can run.
 
-  }, [path, changeKey]);
+  }, [path, changeKey, info?.origin]);
 
   async function start(action: RemoteAction) {
     const { ok } = await onRun(action);
