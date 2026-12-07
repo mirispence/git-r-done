@@ -154,7 +154,7 @@ export function RemotePanel({ path, running, disabled, onRun }: Props) {
           </label>
           <p className="text-xs text-muted-foreground">
             {transfer
-              ? `Moves ${full(repo)} to ${newOwner} on GitHub (you need admin rights on it, and permission to create repositories in ${newOwner}), then points origin there. GitHub redirects the old address.`
+              ? `Moves ${full(repo)} to ${newOwner} on GitHub (you need admin rights on it, and permission to create repositories in ${newOwner}), then points origin there once GitHub shows it at the new owner. GitHub redirects the old address.`
               : "Only points origin at the new owner: use this when the repository was already moved on GitHub."}
           </p>
           {previewError && <p className="text-xs text-status-error">{previewError}</p>}

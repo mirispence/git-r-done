@@ -186,8 +186,9 @@ impl RemoteAction {
         }
     }
 
-    /// Each step, given where origin points now.
-    fn steps(&self, origin: &str) -> Result<Vec<Step>, String> {
+    /// Each step, given where origin fetches from now and any explicit push
+    /// addresses it has (`remote.origin.pushurl`).
+    fn steps(&self, origin: &str, push_urls: &[String]) -> Result<Vec<Step>, String> {
         let step = |program, args: &[&str]| (program, args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         let RemoteAction::Retarget { to, transfer } = self;
         let to = RepoSlug::parse(to).ok_or("The new location must be owner/name.")?;
@@ -204,10 +205,20 @@ impl RemoteAction {
             let endpoint = format!("repos/{}/transfer", from.full());
             let new_owner = format!("new_owner={}", to.owner);
             steps.push(step("gh", &["api", "--method", "POST", &endpoint, "-f", &new_owner]));
-        } else if url == origin {
+            // GitHub accepts a transfer before it is done, and one to a personal
+            // account waits for acceptance: origin moves only once it is there.
+            steps.push(step("gh", &["repo", "view", &to.full(), "--json", "nameWithOwner", "--jq", ".nameWithOwner"]));
+        } else if url == origin && push_urls.iter().all(|p| retarget_remote(p, &to).as_deref() == Some(p)) {
             return Err(format!("origin already points at {url}."));
         }
         steps.push(step("git", &["remote", "set-url", "origin", &url]));
+        for push in push_urls {
+            let new = retarget_remote(push, &to)
+                .ok_or_else(|| format!("origin also pushes to {push}, which isn't on GitHub, so it was left alone. Change it by hand."))?;
+            if &new != push {
+                steps.push(step("git", &["remote", "set-url", "--push", "origin", &new, &regex_literal(push)]));
+            }
+        }
         Ok(steps)
     }
 }
@@ -224,7 +235,10 @@ fn steps_for(root: &Path, action: &RemoteAction) -> Result<Vec<Step>, StatusErro
     let Some(origin) = origin(root) else {
         return refuse("This Repo has no remote named origin.");
     };
-    action.steps(&origin).or_else(refuse)
+    let push_urls: Vec<String> = git::run(root, &["config", "--get-all", "remote.origin.pushurl"])
+        .map(|out| out.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect())
+        .unwrap_or_default();
+    action.steps(&origin, &push_urls).or_else(refuse)
 }
 
 /// The Command Preview of `action` on the Repo at `root`: each step's command line.
@@ -237,7 +251,24 @@ pub fn remote_action_commands(root: &Path, action: &RemoteAction) -> Result<Vec<
 pub fn run_remote_action(root: &Path, action: &RemoteAction) -> Result<Vec<ActionRun>, StatusError> {
     let mut runs = Vec::new();
     for (program, args) in steps_for(root, action)? {
-        let run = match run_program_step(root, program, &args) {
+        let verifying = args.first().is_some_and(|a| a == "repo");
+        let mut result = run_program_step(root, program, &args);
+        for _ in 0..VERIFY_TRIES {
+            if !verifying || result.as_ref().is_ok_and(|r| r.ok) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            result = run_program_step(root, program, &args);
+        }
+        if verifying && let Ok(run) = &mut result && !run.ok {
+            run.explanation = Some(
+                "GitHub accepted the transfer, but the repository isn't at its new owner yet (a transfer to a \
+                 personal account waits for that account to accept it). origin was left as it is: once the \
+                 transfer is done, the GitHub panel offers to point origin there."
+                    .into(),
+            );
+        }
+        let run = match result {
             Err(StatusError::Git(GitError::Spawn(e))) => ActionRun {
                 command: program_line(program, &args),
                 ok: false,
@@ -253,6 +284,23 @@ pub fn run_remote_action(root: &Path, action: &RemoteAction) -> Result<Vec<Actio
         }
     }
     Ok(runs)
+}
+
+/// How many more times, a second apart, a transfer is looked for at its new owner.
+const VERIFY_TRIES: u32 = 10;
+
+/// `text` as a regular expression matching only itself, for git's
+/// `remote set-url --push <new> <old regex>`.
+fn regex_literal(text: &str) -> String {
+    let mut out = String::from("^");
+    for c in text.chars() {
+        if r"\.^$|?*+()[]{}".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('$');
+    out
 }
 
 #[cfg(test)]
@@ -306,12 +354,13 @@ mod tests {
     #[test]
     fn a_transfer_then_points_origin_at_the_new_owner() {
         let action = RemoteAction::Retarget { to: "org/tool".into(), transfer: true };
-        let steps = action.steps("https://github.com/me/tool.git").unwrap();
+        let steps = action.steps("https://github.com/me/tool.git", &[]).unwrap();
         let lines: Vec<String> = steps.iter().map(|(p, a)| program_line(p, a)).collect();
         assert_eq!(
             lines,
             [
                 "gh api --method POST repos/me/tool/transfer -f new_owner=org",
+                "gh repo view org/tool --json nameWithOwner --jq .nameWithOwner",
                 "git remote set-url origin https://github.com/org/tool.git",
             ]
         );
@@ -320,7 +369,7 @@ mod tests {
     #[test]
     fn following_a_move_only_points_origin() {
         let action = RemoteAction::Retarget { to: "org/renamed".into(), transfer: false };
-        let steps = action.steps("git@github.com:me/tool.git").unwrap();
+        let steps = action.steps("git@github.com:me/tool.git", &[]).unwrap();
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].1, ["remote", "set-url", "origin", "git@github.com:org/renamed.git"]);
     }
@@ -328,11 +377,27 @@ mod tests {
     #[test]
     fn nonsense_is_refused() {
         let transfer = |to: &str| RemoteAction::Retarget { to: to.into(), transfer: true };
-        assert!(transfer("org/other").steps("https://github.com/me/tool.git").is_err(), "rename by transfer");
-        assert!(transfer("me/tool").steps("https://github.com/me/tool.git").is_err(), "same owner");
-        assert!(transfer("org/tool").steps("https://gitlab.com/me/tool.git").is_err(), "not GitHub");
+        assert!(transfer("org/other").steps("https://github.com/me/tool.git", &[]).is_err(), "rename by transfer");
+        assert!(transfer("me/tool").steps("https://github.com/me/tool.git", &[]).is_err(), "same owner");
+        assert!(transfer("org/tool").steps("https://gitlab.com/me/tool.git", &[]).is_err(), "not GitHub");
         let point = RemoteAction::Retarget { to: "me/tool".into(), transfer: false };
-        assert!(point.steps("https://github.com/me/tool.git").is_err(), "already there");
+        assert!(point.steps("https://github.com/me/tool.git", &[]).is_err(), "already there");
         assert!(RemoteAction::Retarget { to: "nope".into(), transfer: false }.validate().is_err());
+        let pushes_elsewhere = ["https://example.com/me/tool.git".to_owned()];
+        assert!(transfer("org/tool").steps("https://github.com/me/tool.git", &pushes_elsewhere).is_err(), "push off GitHub");
+    }
+
+    #[test]
+    fn explicit_push_addresses_move_too_keeping_their_style() {
+        let action = RemoteAction::Retarget { to: "org/tool".into(), transfer: false };
+        let push = ["git@github.com:me/tool.git".to_owned()];
+        let steps = action.steps("https://github.com/me/tool.git", &push).unwrap();
+        assert_eq!(steps.len(), 2);
+        assert_eq!(
+            steps[1].1,
+            ["remote", "set-url", "--push", "origin", "git@github.com:org/tool.git", r"^git@github\.com:me/tool\.git$"]
+        );
+        // origin already moved but the push address didn't: still worth doing.
+        assert!(action.steps("https://github.com/org/tool.git", &push).is_ok());
     }
 }

@@ -113,6 +113,7 @@ export function fakeRemoteCommands(info: RemoteInfo | undefined, action: RemoteA
   if (action.transfer) {
     const owner = action.to.split("/")[0];
     lines.push(`gh api --method POST repos/${info.repo.owner}/${info.repo.name}/transfer -f new_owner=${owner}`);
+    lines.push(`gh repo view ${action.to} --json nameWithOwner --jq .nameWithOwner`);
   }
   lines.push(`git remote set-url origin https://github.com/${action.to}.git`);
   return lines;
