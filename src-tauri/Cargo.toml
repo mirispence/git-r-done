@@ -1,6 +1,6 @@
 [package]
 name = "git-r-done"
-version = "0.1.0"
+version = "0.2.0"
 description = "git-r-done: run everyday git and GitHub commands across many local Repos"
 authors = ["Miri Spence"]
 license = "MIT"
