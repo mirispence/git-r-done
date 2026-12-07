@@ -21,6 +21,7 @@ import {
   type SetupChecks,
   type SetupDone,
 } from "@/lib/api";
+import { ownerChoices, useGithubOwners } from "@/lib/useGithubOwners";
 import { cn } from "@/lib/utils";
 
 /** How long the repository name must stay unchanged before GitHub is asked about it. */
@@ -71,6 +72,12 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
   /** The Commit Message as edited; null until edited, for the suggested one. */
   const [message, setMessage] = useState<string | null>(null);
   const [isPrivate, setIsPrivate] = useState(true);
+  /** The owner to create the GitHub repository under; the checks suggest one, from Settings or the signed-in account. */
+  const [owner, setOwner] = useState<string | null>(null);
+  /** Whether the user has chosen the owner or visibility, so checking again keeps their choice. */
+  const ownerEdited = useRef(false);
+  const privacyEdited = useRef(false);
+  const owners = useGithubOwners();
   /** The existing GitHub repository the user chose to link; it counts only while the name still points at it. */
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
   const [push, setPush] = useState(true);
@@ -98,6 +105,8 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
         setResult(found);
         setGithub(found.github);
         if (!edited.current) setName(found.name);
+        if (!ownerEdited.current) setOwner(found.owner);
+        if (!privacyEdited.current) setIsPrivate(found.private);
       },
       (e) => live && setError(errorMessage(e)),
     );
@@ -106,11 +115,13 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
     };
   }, [folder, round]);
 
-  const owner = result?.owner ?? null;
   const asksGithub = !!result?.github;
   const checkedName = github?.name;
+  const checkedOwner = github?.owner;
+  /** Whether GitHub's last answer is for the owner and name as they are now. */
+  const answered = !!github && github.name === name && github.owner === owner;
   useEffect(() => {
-    if (!asksGithub || name === checkedName) return;
+    if (!asksGithub || (name === checkedName && owner === checkedOwner)) return;
     let live = true;
     const timer = setTimeout(() => {
       setupGithubCheck(folder, owner, name).then(
@@ -121,6 +132,7 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
         (e) =>
           live &&
           setGithub({
+            owner,
             name,
             check: { level: "error", text: `Couldn't check GitHub: ${errorMessage(e)}` },
             url: null,
@@ -132,18 +144,18 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
       live = false;
       clearTimeout(timer);
     };
-  }, [folder, owner, asksGithub, name, checkedName]);
+  }, [folder, owner, asksGithub, name, checkedName, checkedOwner]);
 
   const githubLine: Check | null = !result?.github
     ? null
-    : github && github.name === name
+    : answered
       ? github.check
       : { level: "info", text: `Checking GitHub for ${owner ? `${owner}/` : ""}${name}…` };
   const blocked = !!result && [...result.checks, ...(githubLine ? [githubLine] : [])].some((c) => c.level === "error");
 
   const facts = result?.facts ?? null;
   /** The existing GitHub repository with the typed name, once GitHub has answered for that name. */
-  const existing = !facts?.origin && github?.name === name ? github.url : null;
+  const existing = !facts?.origin && answered ? github.url : null;
   const linking = !!existing && linkUrl === existing;
   const asksEnv = !!facts && facts.hasGitignore && !facts.envIgnored;
   const envAnswer = asksEnv && appendEnv;
@@ -154,6 +166,7 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
   /** The branch a push would push; null on a detached HEAD. */
   const pushBranch = facts && (facts.branch ?? (facts.isRepo ? null : "main"));
   const answers: SetupAnswers = {
+    owner,
     name,
     private: isPrivate,
     appendEnv: envAnswer,
@@ -163,7 +176,7 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
   };
   /** Why the plan can't be reviewed yet; null when it can. */
   const notReady =
-    githubLine && github?.name !== name
+    githubLine && !answered
       ? "Waiting for GitHub to answer for the repository name…"
       : existing && !linking
         ? "That repository already exists: link it, or type another name."
@@ -250,6 +263,27 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
           {githubLine && (
             <div className="flex flex-col gap-1.5">
               <label className="flex flex-col gap-1 font-medium text-foreground">
+                Owner
+                <select
+                  value={owner ?? ""}
+                  disabled={!answering}
+                  onChange={(e) => {
+                    ownerEdited.current = true;
+                    setOwner(e.target.value || null);
+                  }}
+                  className="rounded-md border border-input bg-background px-2 py-1 font-mono text-sm font-normal"
+                >
+                  {ownerChoices(owners, owner).map((o) => (
+                    <option key={o} value={o}>
+                      {o === owners?.login ? `${o} (you)` : o}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {owners?.error && (
+                <p className="text-xs">Couldn't list your organizations: {owners.error}</p>
+              )}
+              <label className="flex flex-col gap-1 font-medium text-foreground">
                 Repository name
                 <input
                   ref={nameInput}
@@ -303,7 +337,16 @@ export function SetupPanel({ folder, onLog, onPreview, onRun }: Props) {
                   </label>
                 </div>
               )}
-              {!facts.origin && !existing && <Tick label="Private" checked={isPrivate} onChange={setIsPrivate} />}
+              {!facts.origin && !existing && (
+                <Tick
+                  label="Private"
+                  checked={isPrivate}
+                  onChange={(ticked) => {
+                    privacyEdited.current = true;
+                    setIsPrivate(ticked);
+                  }}
+                />
+              )}
               {asksPush &&
                 (pushBranch ? (
                   <Tick

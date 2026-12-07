@@ -19,7 +19,72 @@ export type Settings = {
   scanRoots: string[];
   /** Excluded Repos: removed from the list, skipped by rescans. */
   excluded: string[];
+  setupDefaults: SetupDefaults;
 };
+
+/** What Setup suggests for a GitHub repository it creates, editable each time. */
+export type SetupDefaults = {
+  /** The account or organization to create it under; null for the signed-in GitHub account. */
+  owner: string | null;
+  /** Whether it starts out private. */
+  private: boolean;
+};
+
+/** Saves the Setup defaults; returns the new Settings. Rejects with kind "invalid" for an owner GitHub wouldn't allow. */
+export function setSetupDefaults(defaults: SetupDefaults): Promise<Settings> {
+  return invoke<Settings>("set_setup_defaults", { defaults });
+}
+
+/** The owners gh can create repositories under: the signed-in account and its organizations. */
+export type GithubOwners = {
+  /** The signed-in account; null when gh isn't signed in or can't be run. */
+  login: string | null;
+  orgs: string[];
+  /** Why the owners couldn't all be read, if they couldn't. */
+  error: string | null;
+};
+
+/** Asks gh for the signed-in account and its organizations. */
+export function githubOwners(): Promise<GithubOwners> {
+  return invoke<GithubOwners>("github_owners");
+}
+
+/** A GitHub repository, as owner/name. */
+export type RepoSlug = { owner: string; name: string };
+
+/** Where a Repo's origin points on GitHub. */
+export type RemoteInfo = {
+  /** Where origin points; null without an origin. */
+  origin: string | null;
+  /** The GitHub repository origin names; null when origin isn't on github.com. */
+  repo: RepoSlug | null;
+  /** Where GitHub says that repository is now, when it has been transferred or renamed. */
+  movedTo: RepoSlug | null;
+  /** Why GitHub couldn't be asked, if it couldn't. */
+  error: string | null;
+};
+
+/** Reads where a Repo's origin points and asks GitHub whether it has moved. */
+export function remoteInfo(path: string): Promise<RemoteInfo> {
+  return invoke<RemoteInfo>("remote_info", { path });
+}
+
+/**
+ * An Action on where a Repo's GitHub repository lives: point origin at `to`
+ * (owner/name), first transferring the repository to that owner on GitHub
+ * when `transfer` is set.
+ */
+export type RemoteAction = { kind: "retarget"; to: string; transfer: boolean };
+
+/** The Command Preview of a Remote Action, one line per step. Rejects with kind "refused" when it can't run on this Repo. */
+export function remoteActionCommands(path: string, action: RemoteAction): Promise<string[]> {
+  return invoke<string[]>("remote_action_commands", { path, action });
+}
+
+/** Runs a Remote Action on a Repo; it counts as used. Resolves and rejects like `runFileAction`. */
+export function runRemoteAction(path: string, action: RemoteAction): Promise<ActionRun[]> {
+  return invoke<ActionRun[]>("run_remote_action", { path, action });
+}
 
 export function listRepos(): Promise<Repo[]> {
   return invoke<Repo[]>("list_repos");
@@ -348,6 +413,8 @@ export type FolderFacts = {
 
 /** Whether a repository name is free on GitHub. */
 export type GithubCheck = {
+  /** The owner checked under; null when no owner was known. */
+  owner: string | null;
   /** The repository name checked. */
   name: string;
   check: Check;
@@ -362,8 +429,12 @@ export type SetupChecks = {
   folder: string;
   /** The suggested repository name: the folder's name, sanitized. */
   name: string;
-  /** The GitHub username, if gh is signed in. */
+  /** The suggested owner of a created repository: the default owner from Settings, else the signed-in account. */
   owner: string | null;
+  /** The signed-in GitHub account, if gh is signed in. */
+  login: string | null;
+  /** Whether a created repository starts out private, from Settings. */
+  private: boolean;
   checks: Check[];
   /** Null when the folder can't be set up at all (git missing, inside another repository, unusable .git). */
   facts: FolderFacts | null;
@@ -390,6 +461,8 @@ export function sanitizeRepoName(name: string): string {
 
 /** The user's answers to Setup's questions, all given before anything runs. */
 export type SetupAnswers = {
+  /** The account or organization to create the GitHub repository under; null for the signed-in account. */
+  owner: string | null;
   /** The GitHub repository to create; unused when origin is set or a repository is linked. */
   name: string;
   /** Whether a created GitHub repository is private. */

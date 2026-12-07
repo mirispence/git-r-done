@@ -60,6 +60,18 @@ _Avoid_: Feature branch, topic branch
 Turning a plain folder into a Repo: initialising git, writing a `.gitignore`, making the first commit, and creating or linking its GitHub repository.
 _Avoid_: Init, publish, bootstrap
 
+**Owner**:
+The GitHub account or organization a repository belongs to: the `owner` in `owner/name`.
+_Avoid_: Org, namespace, account (for an organization)
+
+**Setup Defaults**:
+The Owner and visibility Setup suggests for a GitHub repository it creates, set in Settings and changeable each time. Until set: the signed-in account, private.
+_Avoid_: Preferences, template
+
+**Change Owner**:
+The Action that moves a Repo's GitHub repository to another Owner: optionally transferring it on GitHub, then pointing origin at `<new owner>/<name>`, keeping origin's https or ssh style. When GitHub says a repository has moved, the same Action points origin where it now is.
+_Avoid_: Migrate, re-home
+
 ### Sorting
 
 **Last Used**:

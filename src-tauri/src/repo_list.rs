@@ -27,6 +27,24 @@ pub struct Settings {
     pub scan_roots: Vec<String>,
     /// Excluded Repos: removed from the list, skipped by rescans.
     pub excluded: Vec<String>,
+    pub setup_defaults: SetupDefaults,
+}
+
+/// What Setup suggests for a GitHub repository it creates, editable each time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SetupDefaults {
+    /// The account or organization to create it under; None for the
+    /// signed-in GitHub account.
+    pub owner: Option<String>,
+    /// Whether it starts out private.
+    pub private: bool,
+}
+
+impl Default for SetupDefaults {
+    fn default() -> Self {
+        Self { owner: None, private: true }
+    }
 }
 
 /// How the Repo List is ordered (the ordering itself is the UI's job).
@@ -79,6 +97,9 @@ struct State {
     /// The colour theme; System until the user picks another.
     #[serde(default)]
     theme: Theme,
+    /// What Setup suggests for a GitHub repository it creates.
+    #[serde(default)]
+    setup_defaults: SetupDefaults,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -168,7 +189,11 @@ impl RepoList {
     }
 
     pub fn settings(&self) -> Settings {
-        Settings { scan_roots: self.state.scan_roots.clone(), excluded: self.state.excluded.clone() }
+        Settings {
+            scan_roots: self.state.scan_roots.clone(),
+            excluded: self.state.excluded.clone(),
+            setup_defaults: self.state.setup_defaults.clone(),
+        }
     }
 
     pub fn scan_roots(&self) -> Vec<PathBuf> {
@@ -269,6 +294,16 @@ impl RepoList {
     /// Saves the colour theme.
     pub fn set_theme(&mut self, theme: Theme) -> Result<(), StateError> {
         self.change(|state| state.theme = theme)
+    }
+
+    /// What Setup suggests for a GitHub repository it creates.
+    pub fn setup_defaults(&self) -> SetupDefaults {
+        self.state.setup_defaults.clone()
+    }
+
+    /// Saves what Setup suggests for a GitHub repository it creates.
+    pub fn set_setup_defaults(&mut self, defaults: SetupDefaults) -> Result<(), StateError> {
+        self.change(|state| state.setup_defaults = defaults)
     }
 
     /// Lets rescans find an Excluded Repo again.
@@ -648,5 +683,19 @@ mod tests {
 
         std::fs::write(&state, r#"{ "repos": [], "theme": "solarized" }"#).unwrap();
         assert_eq!(RepoList::load(&state).unwrap().theme(), Theme::System);
+    }
+
+    #[test]
+    fn setup_defaults_start_private_under_the_signed_in_account_and_survive_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state.json");
+        std::fs::write(&state, r#"{ "repos": [] }"#).unwrap();
+        let mut list = RepoList::load(&state).unwrap();
+        assert_eq!(list.setup_defaults(), SetupDefaults { owner: None, private: true });
+
+        let chosen = SetupDefaults { owner: Some("my-org".into()), private: false };
+        list.set_setup_defaults(chosen.clone()).unwrap();
+
+        assert_eq!(RepoList::load(&state).unwrap().settings().setup_defaults, chosen);
     }
 }

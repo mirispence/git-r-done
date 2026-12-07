@@ -7,9 +7,12 @@ import type {
   FileAction,
   FolderFacts,
   GithubCheck,
+  GithubOwners,
   HistoryAction,
   MergeKind,
   PrAction,
+  RemoteAction,
+  RemoteInfo,
   Repo,
   RepoSort,
   RepoStatus,
@@ -17,6 +20,7 @@ import type {
   Theme,
   SetupAnswers,
   SetupChecks,
+  SetupDefaults,
   UnfinishedMerge,
 } from "@/lib/api";
 
@@ -94,7 +98,25 @@ type Backend = {
   githubRepos?: string[];
   /** How running Setup goes: the command that fails (by its place in the plan), and the GitHub address read after. */
   setupRun?: { failAt?: number; url?: string };
+  /** The saved Setup defaults; private under the signed-in account when unset. */
+  setupDefaults?: SetupDefaults;
+  /** What gh says of the signed-in account and its organizations; "someone" with none when unset. */
+  owners?: GithubOwners;
+  /** Where each Repo's origin points on GitHub; unlisted Repos have no origin. Retargeting changes it. */
+  remotes?: Record<string, RemoteInfo>;
 };
+
+/** The fake's Command Preview of a Remote Action on a Repo whose origin is `info`. */
+export function fakeRemoteCommands(info: RemoteInfo | undefined, action: RemoteAction): string[] {
+  if (!info?.origin || !info.repo) throw { kind: "refused", message: "This Repo has no GitHub origin." };
+  const lines = [];
+  if (action.transfer) {
+    const owner = action.to.split("/")[0];
+    lines.push(`gh api --method POST repos/${info.repo.owner}/${info.repo.name}/transfer -f new_owner=${owner}`);
+  }
+  lines.push(`git remote set-url origin https://github.com/${action.to}.git`);
+  return lines;
+}
 
 /** The fake's Setup plan, built as the back end builds it, for the answers the tests give. */
 export function fakeSetupPlan(facts: FolderFacts, answers: SetupAnswers): PlannedStep[] {
@@ -120,9 +142,10 @@ export function fakeSetupPlan(facts: FolderFacts, answers: SetupAnswers): Planne
     if (answers.push) steps.push(push);
   } else {
     const vis = answers.private ? "private" : "public";
+    const full = answers.owner ? `${answers.owner}/${answers.name}` : answers.name;
     steps.push({
-      description: `Create the ${vis} GitHub repository ${answers.name}, set it as origin and push`,
-      commands: [`gh repo create --${vis} --source=. --remote=origin --push -- ${answers.name}`],
+      description: `Create the ${vis} GitHub repository ${full}, set it as origin and push`,
+      commands: [`gh repo create --${vis} --source=. --remote=origin --push -- ${full}`],
     });
   }
   return steps;
@@ -130,12 +153,13 @@ export function fakeSetupPlan(facts: FolderFacts, answers: SetupAnswers): Planne
 
 /** What the fake's GitHub check says of `owner/name`. */
 export function fakeGithubCheck(owner: string | null, name: string, githubRepos: string[] = []): GithubCheck {
-  if (!name) return { name, check: { level: "error", text: "The repository name is empty or not allowed" }, url: null, runs: [] };
+  if (!name) return { owner, name, check: { level: "error", text: "The repository name is empty or not allowed" }, url: null, runs: [] };
   const full = `${owner}/${name}`;
   const command = `gh repo view ${full} --json url --jq .url`;
   const exists = githubRepos.includes(full);
   const url = exists ? `https://github.com/${full}` : null;
   return {
+    owner,
     name,
     check: exists
       ? { level: "warn", text: `${full} already exists on GitHub (${url})` }
@@ -246,9 +270,12 @@ export function backend({
   setup = {},
   githubRepos = [],
   setupRun = {},
+  setupDefaults = { owner: null, private: true },
+  owners = { login: "someone", orgs: [], error: null },
+  remotes = {},
 }: Backend = {}) {
   launchPath = launch ?? null;
-  const state = { repos, scanRoots, excluded, found, changes, unfinished, sort, pinned, theme, branches };
+  const state = { repos, scanRoots, excluded, found, changes, unfinished, sort, pinned, theme, branches, setupDefaults, remotes };
   const branchesOf = (path: string) => state.branches[path] ?? ["main"];
   const branchAction = (path: string, action: BranchAction) => {
     if (action.kind === "create") state.branches[path] = [...branchesOf(path), action.name].sort();
@@ -273,7 +300,8 @@ export function backend({
     }));
   };
   const listed = () => state.repos.map(({ path, name, lastUsed }) => ({ path, name, lastUsed }));
-  const settings = () => ({ scanRoots: [...state.scanRoots], excluded: [...state.excluded] });
+  const settings = () => ({ scanRoots: [...state.scanRoots], excluded: [...state.excluded], setupDefaults: state.setupDefaults });
+  const remoteOf = (path: string): RemoteInfo => state.remotes[path] ?? { origin: null, repo: null, movedTo: null, error: null };
   const scan = (root: string) => {
     for (const repo of state.found[root] ?? []) {
       const known = state.repos.some((r) => r.path === repo.path) || state.excluded.includes(repo.path);
@@ -337,6 +365,22 @@ export function backend({
         state.scanRoots = state.scanRoots.filter((r) => r !== path);
         state.excluded = state.excluded.filter((e) => state.scanRoots.some((root) => isUnder(e, root)));
         return settings();
+      case "set_setup_defaults":
+        state.setupDefaults = (args as unknown as { defaults: SetupDefaults }).defaults;
+        return settings();
+      case "github_owners":
+        return owners;
+      case "remote_info":
+        return remoteOf(path);
+      case "remote_action_commands":
+        return fakeRemoteCommands(remoteOf(path), args!.action as RemoteAction);
+      case "run_remote_action": {
+        const action = args!.action as RemoteAction;
+        const lines = fakeRemoteCommands(remoteOf(path), action);
+        const [owner, name] = action.to.split("/");
+        state.remotes[path] = { origin: `https://github.com/${action.to}.git`, repo: { owner, name }, movedTo: null, error: null };
+        return lines.map((command) => ({ command, ok: true, output: "", explanation: null }));
+      }
       case "repo_sort":
         return state.sort;
       case "set_repo_sort":
