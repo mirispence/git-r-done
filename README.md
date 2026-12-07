@@ -46,6 +46,17 @@ pwsh scripts/install.ps1
 
 This builds a portable `git-r-done.exe` and copies it to `%USERPROFILE%\.cargo\bin`. If you also have the installed copy on PATH, whichever folder comes first wins.
 
+### Build the installer locally
+
+To build the same installer the Release workflow makes, from whatever branch is checked out (needs Node and Rust):
+
+```powershell
+npm install
+npm run tauri build
+```
+
+The installer is written to `src-tauri\target\release\bundle\nsis\git-r-done_<version>_x64-setup.exe`. Run it as described under [Install](#install).
+
 ## Development
 
 ```sh
