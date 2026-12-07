@@ -251,14 +251,25 @@ pub fn remote_action_commands(root: &Path, action: &RemoteAction) -> Result<Vec<
 pub fn run_remote_action(root: &Path, action: &RemoteAction) -> Result<Vec<ActionRun>, StatusError> {
     let mut runs = Vec::new();
     for (program, args) in steps_for(root, action)? {
-        let verifying = args.first().is_some_and(|a| a == "repo");
+        // The check after a transfer: `gh repo view <to>`, whose answer must be `to` itself.
+        let expected = (args.first().is_some_and(|a| a == "repo")).then(|| args.get(2).and_then(|t| RepoSlug::parse(t))).flatten();
+        let verifying = expected.is_some();
         let mut result = run_program_step(root, program, &args);
-        for _ in 0..VERIFY_TRIES {
-            if !verifying || result.as_ref().is_ok_and(|r| r.ok) {
-                break;
+        if let Some(to) = &expected {
+            for _ in 0..VERIFY_TRIES {
+                if let Ok(run) = &mut result {
+                    // gh follows GitHub's redirects, so a move still pending can answer with the old owner.
+                    run.ok = run.ok && arrived(&run.output, to);
+                    if run.ok {
+                        break;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                result = run_program_step(root, program, &args);
             }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            result = run_program_step(root, program, &args);
+            if let Ok(run) = &mut result {
+                run.ok = run.ok && arrived(&run.output, to);
+            }
         }
         if verifying && let Ok(run) = &mut result && !run.ok {
             run.explanation = Some(
@@ -288,6 +299,11 @@ pub fn run_remote_action(root: &Path, action: &RemoteAction) -> Result<Vec<Actio
 
 /// How many more times, a second apart, a transfer is looked for at its new owner.
 const VERIFY_TRIES: u32 = 10;
+
+/// Whether `gh repo view --jq .nameWithOwner` answered with `to` itself.
+fn arrived(output: &str, to: &RepoSlug) -> bool {
+    output.lines().map(str::trim).rfind(|l| !l.is_empty()).and_then(RepoSlug::parse).is_some_and(|now| now.same(to))
+}
 
 /// `text` as a regular expression matching only itself, for git's
 /// `remote set-url --push <new> <old regex>`.
@@ -385,6 +401,15 @@ mod tests {
         assert!(RemoteAction::Retarget { to: "nope".into(), transfer: false }.validate().is_err());
         let pushes_elsewhere = ["https://example.com/me/tool.git".to_owned()];
         assert!(transfer("org/tool").steps("https://github.com/me/tool.git", &pushes_elsewhere).is_err(), "push off GitHub");
+    }
+
+    #[test]
+    fn a_transfer_has_arrived_only_when_github_answers_with_the_new_owner() {
+        let to = slug("org/tool");
+        assert!(arrived("org/tool\n", &to));
+        assert!(arrived("Org/Tool", &to));
+        assert!(!arrived("me/tool\n", &to), "a redirect to where it still is");
+        assert!(!arrived("", &to));
     }
 
     #[test]
